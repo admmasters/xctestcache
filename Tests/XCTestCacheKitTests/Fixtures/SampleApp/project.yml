@@ -1,0 +1,32 @@
+name: SampleApp
+options:
+  bundleIdPrefix: dev.xctestcache.sample
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  Feature:
+    path: Packages/Feature
+  AppUI:
+    path: Packages/AppUI
+targets:
+  App:
+    type: application
+    platform: iOS
+    sources: [App]
+    info:
+      path: App/Info.plist
+    dependencies:
+      - package: Feature
+      - package: AppUI
+  AppTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [AppTests]
+    dependencies:
+      - target: App
+  AppUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [AppUITests]
+    dependencies:
+      - target: App

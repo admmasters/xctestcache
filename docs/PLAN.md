@@ -12,7 +12,7 @@ Decided 2026-12-08 in a design grilling session.
 | Build vs adopt | Build our own; parse projects with [XcodeProj](https://github.com/tuist/XcodeProj). Phase 0 spikes Tuist selective testing and XcodeSelectiveTesting to record their gaps. |
 | Granularity | Per test **target**. Results cached per target. Test-case / coverage-based selection is a later optional layer — keep the data model open to it. |
 | Change detection | **Content hashing** per target (inputs below). Git diff only as a cheap pre-filter. |
-| Project types (v1) | `.xcodeproj`, `.xcworkspace`, local SPM packages. Remote SPM keyed on `Package.resolved`; CocoaPods keyed on `Podfile.lock` (opaque). Generated projects (XcodeGen/Tuist) via a configurable `prepare` command, then read the real `.xcodeproj`. Carthage out of scope. |
+| Project types (v1) | `.xcodeproj`, `.xcworkspace`, local SPM packages. Remote SPM keyed on the **resolved** pins after `prepare` + resolution (a committed `Package.resolved` is not required — see spike finding 5); CocoaPods keyed on `Podfile.lock` (opaque). Generated projects (XcodeGen/Tuist) via a configurable `prepare` command, then read the real `.xcodeproj`. Carthage out of scope. |
 | Cache | Local per-machine cache + shared S3-compatible store (S3 / R2 / MinIO). **CI writes, developers read-only.** Entry = small JSON keyed by target hash: status, Xcode build, commit, timestamp, run link. 30-day lifecycle expiry. |
 | UI tests | Just another hashed target (hash includes the host app graph). `--skip-ui` for local runs. |
 | Unowned changed files | Force a full run, unless matched by the config ignore list (`docs/**`, `*.md`, …). Fail safe. |
@@ -42,8 +42,8 @@ Decided 2026-12-08 in a design grilling session.
 
 ## Phases
 
-0. **Spike** — try Tuist selective testing and XcodeSelectiveTesting on Pawsitive; record gaps in `docs/spike.md`. Pawsitive starts committing `Package.resolved`.
-1. **Graph** — package skeleton, `prepare` hook, XcodeProj loading, local packages via `swift package describe --type json`, file→target ownership, `explain` in git-diff mode. Exit check: history replay vs `test-affected.py`.
+0. ✅ **Spike** — done 2026-12-08, see `docs/spike.md`. Pawsitive pins `swift-snapshot-testing` exactly instead of committing `Package.resolved`.
+1. ✅ **Graph** — done 2026-12-08. Package skeleton, `prepare` hook, XcodeProj loading, local packages via `swift package dump-package` (offline, no resolution), file→target ownership, `explain` in git-diff mode. Exit check passed: see `docs/validation.md`.
 2. **Hashing + local cache** — target hashes, local cache, `.xctestplan` generation, `.xcresult` parsing, per-target recording.
 3. **Shared cache + CI**
    - 3a: S3 backend developed and tested locally against **MinIO in Docker**. No AWS.
