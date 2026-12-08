@@ -22,11 +22,15 @@ targets:
     type: bundle.unit-test
     platform: iOS
     sources: [AppTests]
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
     dependencies:
       - target: App
   AppUITests:
     type: bundle.ui-testing
     platform: iOS
     sources: [AppUITests]
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
     dependencies:
       - target: App

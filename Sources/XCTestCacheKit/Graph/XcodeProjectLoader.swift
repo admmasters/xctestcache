@@ -64,7 +64,16 @@ public struct XcodeProjectLoader {
         let nativeTargets = pbxproj.nativeTargets
         var result: [Target] = []
         for native in nativeTargets {
-            var target = Target(id: TargetID(container: container, name: native.name), kind: Self.kind(native.productType))
+            let productFile = native.product?.path ?? "\(native.productName ?? native.name).\(native.productType?.fileExtension ?? "")"
+            var target = Target(
+                id: TargetID(container: container, name: native.name),
+                kind: Self.kind(native.productType),
+                buildable: Buildable(
+                    blueprintID: native.uuid,
+                    buildableName: productFile,
+                    containerName: open.url.deletingPathExtension().lastPathComponent
+                )
+            )
             target.owned = shared
 
             for phase in native.buildPhases {

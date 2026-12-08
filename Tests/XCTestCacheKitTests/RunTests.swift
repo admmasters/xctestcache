@@ -1,0 +1,280 @@
+import Foundation
+import Testing
+@testable import XCTestCacheKit
+
+@Suite struct ResultBundleTests {
+    /// Captured from a real run: AppTests has a failing and a flaky XCTest,
+    /// FeatureTests has a flaky Swift Testing test, AppUITests passes.
+    static let bundles: [BundleResult] = {
+        let url = Bundle.module.resourceURL!.appendingPathComponent("Fixtures/xcresult/flaky-and-failing.json")
+        return try! ResultBundle.parse(Data(contentsOf: url))
+    }()
+
+    func bundle(_ name: String) throws -> BundleResult {
+        try #require(Self.bundles.first { $0.name == name })
+    }
+
+    @Test func readsEveryBundleWithItsContainer() {
+        #expect(Set(Self.bundles.map(\.name)) == ["AppTests", "AppUITests", "FeatureTests"])
+        #expect(Self.bundles.first { $0.name == "FeatureTests" }?.containerName == "Feature")
+        #expect(Self.bundles.first { $0.name == "AppTests" }?.containerName == "SampleApp")
+    }
+
+    @Test func failingBundleIsNotPassedAndNamesTheFailure() throws {
+        let app = try bundle("AppTests")
+        #expect(!app.passed)
+        #expect(app.failedTests == ["AppTests/testBroken()"])
+        #expect(app.flakyTests == ["AppTests/testFlaky()"])
+        #expect(app.testCount == 3)
+    }
+
+    @Test func passOnRetryIsPassedButFlaky() throws {
+        let feature = try bundle("FeatureTests")
+        #expect(feature.passed)
+        #expect(feature.flakyTests == ["flaky()"])
+        #expect(feature.failedTests.isEmpty)
+    }
+
+    @Test func cleanPassHasNoFlakes() throws {
+        let ui = try bundle("AppUITests")
+        #expect(ui.passed && ui.flakyTests.isEmpty && ui.testCount == 1)
+    }
+}
+
+@Suite struct DestinationTests {
+    static let runtimes = Data(#"""
+    {"runtimes": [
+      {"identifier": "rt.iOS-26-0", "platform": "iOS", "version": "26.0", "buildversion": "23A100", "isAvailable": true},
+      {"identifier": "rt.iOS-27-2", "platform": "iOS", "version": "27.2", "buildversion": "24B8117", "isAvailable": true}
+    ]}
+    """#.utf8)
+    static let devices = Data(#"""
+    {"devices": {
+      "rt.iOS-26-0": [{"udid": "OLD", "name": "iPhone 17e", "deviceTypeIdentifier": "dt.iPhone-17e"}],
+      "rt.iOS-27-2": [{"udid": "NEW", "name": "iPhone 17e", "deviceTypeIdentifier": "dt.iPhone-17e"},
+                      {"udid": "PRO", "name": "iPhone 17 Pro", "deviceTypeIdentifier": "dt.iPhone-17-Pro"}]
+    }}
+    """#.utf8)
+
+    func resolve(_ spec: String) throws -> ResolvedDestination {
+        try DestinationResolver.resolve(fields: DestinationResolver.parse(spec), devicesJSON: Self.devices, runtimesJSON: Self.runtimes)
+    }
+
+    @Test func picksNewestOSByDefault() throws {
+        let d = try resolve("platform=iOS Simulator,name=iPhone 17e")
+        #expect(d.udid == "NEW")
+        #expect(d.hashInput == "iOS Simulator|dt.iPhone-17e|27.2|24B8117")
+        #expect(d.xcodebuildArgument == "id=NEW")
+    }
+
+    @Test func honoursExplicitOS() throws {
+        #expect(try resolve("platform=iOS Simulator,name=iPhone 17e,OS=26.0").udid == "OLD")
+    }
+
+    @Test func resolvesByID() throws {
+        #expect(try resolve("id=PRO").name == "iPhone 17 Pro")
+    }
+
+    @Test func hashInputDoesNotDependOnTheMachine() throws {
+        // Same device type and OS on another Mac has another UDID but the same key input.
+        let d = try resolve("name=iPhone 17e")
+        #expect(!d.hashInput.contains(d.udid))
+    }
+
+    @Test func noMatchThrows() {
+        #expect(throws: DestinationResolver.ResolveError.self) { try resolve("name=iPad") }
+    }
+}
+
+@Suite struct BatchTests {
+    @Test func sameNamedTargetsGoToDifferentBatches() {
+        let a = Target(id: TargetID(container: "App.xcodeproj", name: "AppUITests"), kind: .uiTests)
+        let b = Target(id: TargetID(container: "Packages/AppUI", name: "AppUITests"), kind: .packageTests)
+        let c = Target(id: TargetID(container: "Packages/Core", name: "CoreTests"), kind: .packageTests)
+        let batches = Batches.split([a, b, c])
+        #expect(batches.count == 2)
+        #expect(batches.allSatisfy { Set($0.map(\.id.name)).count == $0.count })
+        #expect(batches.flatMap { $0 }.count == 3)
+    }
+}
+
+@Suite struct WorkspaceTests {
+    @Test func containerPathsAreRelativeToTheWorkspaceDirectory() {
+        let rel = GeneratedWorkspace.relativePath(
+            from: URL(fileURLWithPath: "/Users/me/Library/Caches/xctestcache/workspaces/repo-1"),
+            to: URL(fileURLWithPath: "/Users/me/src/repo/Packages/Core")
+        )
+        #expect(rel == "../../../../../src/repo/Packages/Core")
+    }
+
+    @Test func schemeReferencesPackageAndProjectTestTargets() {
+        let ws = GeneratedWorkspace(repoRoot: URL(fileURLWithPath: "/r"), baseDirectory: URL(fileURLWithPath: "/c"))
+        let xml = ws.schemeXML(for: [
+            Target(id: TargetID(container: "App.xcodeproj", name: "AppTests"), kind: .unitTests,
+                   buildable: Buildable(blueprintID: "ABC123", buildableName: "AppTests.xctest", containerName: "App")),
+            Target(id: TargetID(container: "Packages/Core", name: "CoreTests"), kind: .packageTests,
+                   buildable: Buildable(blueprintID: "CoreTests", buildableName: "CoreTests", containerName: "Core")),
+        ], parallelizable: { _ in false })
+        #expect(xml.contains(#"parallelizable = "NO""#))
+        #expect(xml.contains(#"BlueprintIdentifier = "ABC123""#))
+        #expect(xml.contains(#"ReferencedContainer = "container:../../../r/App.xcodeproj""#))
+        #expect(xml.contains(#"ReferencedContainer = "container:../../../r/Packages/Core""#))
+    }
+
+    @Test func workspacePathIsStablePerRepo() {
+        let a = GeneratedWorkspace(repoRoot: URL(fileURLWithPath: "/src/app"), baseDirectory: URL(fileURLWithPath: "/c"))
+        let b = GeneratedWorkspace(repoRoot: URL(fileURLWithPath: "/src/app"), baseDirectory: URL(fileURLWithPath: "/c"))
+        let other = GeneratedWorkspace(repoRoot: URL(fileURLWithPath: "/src/other/app"), baseDirectory: URL(fileURLWithPath: "/c"))
+        #expect(a.url == b.url)
+        #expect(a.url != other.url)
+    }
+}
+
+@Suite struct ResolvedPinsTests {
+    @Test func parsesV2Pins() throws {
+        let json = #"""
+        {"pins": [{"identity": "swift-snapshot-testing", "kind": "remoteSourceControl",
+                   "location": "https://github.com/pointfreeco/swift-snapshot-testing",
+                   "state": {"revision": "abc", "version": "1.19.7"}}], "version": 2}
+        """#
+        #expect(try ResolvedPins.parse(Data(json.utf8)) == ["swift-snapshot-testing": "1.19.7@abc"])
+    }
+}
+
+@Suite struct LocalCacheTests {
+    @Test func roundTripsAnEntry() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xctestcache-cache-\(UUID().uuidString)")
+        let cache = LocalCache(directory: dir)
+        let entry = CacheEntry(
+            key: "k1", target: TargetID(container: "P", name: "T"), flakyTests: ["a()"], testCount: 3,
+            durationSeconds: 1.5, xcodeBuild: "27B52", destination: "iPhone", commit: "abc", dirty: false,
+            recordedAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        #expect(try cache.get("k1") == nil)
+        try cache.put(entry)
+        #expect(try cache.get("k1") == entry)
+    }
+}
+
+/// Cache keys over the SampleApp fixture.
+@Suite struct HashingTests {
+    static func fixtureCopy() throws -> (URL, TargetGraph) {
+        let source = Bundle.module.resourceURL!.appendingPathComponent("Fixtures/SampleApp")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("xctestcache-hash-\(UUID().uuidString)")
+        try FileManager.default.copyItem(at: source, to: root)
+        let paths = RepoPaths(root: root)
+        let graph = try GraphBuilder(paths: paths, projectInputs: ["project.yml"])
+            .build(.project(root.appendingPathComponent("SampleApp.xcodeproj")))
+        return (paths.root, graph)
+    }
+
+    func keys(_ root: URL, _ graph: TargetGraph, context: String = "ctx") -> [TargetID: String] {
+        let hasher = TargetHasher(graph: graph, paths: RepoPaths(root: root), pins: [:])
+        return Dictionary(uniqueKeysWithValues: graph.testTargets.map { ($0.id, hasher.key($0.id, context: context)) })
+    }
+
+    func changed(_ a: [TargetID: String], _ b: [TargetID: String]) -> Set<String> {
+        Set(a.keys.filter { a[$0] != b[$0] }.map(\.description))
+    }
+
+    @Test func keysAreStableAndFollowTheGraph() throws {
+        let (root, graph) = try Self.fixtureCopy()
+        let before = keys(root, graph)
+        #expect(before == keys(root, graph))
+
+        let file = root.appendingPathComponent("Packages/TestSupport/Sources/TestSupport/TestSupport.swift")
+        try (String(contentsOf: file, encoding: .utf8) + "\n// change").write(to: file, atomically: true, encoding: .utf8)
+        #expect(changed(before, keys(root, graph)) == ["Packages/Feature:FeatureTests"])
+    }
+
+    @Test func coreChangeInvalidatesEverythingAbove() throws {
+        let (root, graph) = try Self.fixtureCopy()
+        let before = keys(root, graph)
+        let file = root.appendingPathComponent("Packages/Core/Sources/Core/Core.swift")
+        try (String(contentsOf: file, encoding: .utf8) + "\n// change").write(to: file, atomically: true, encoding: .utf8)
+        #expect(changed(before, keys(root, graph)).count == 5)
+    }
+
+    @Test func contextChangesEveryKey() throws {
+        let (root, graph) = try Self.fixtureCopy()
+        #expect(changed(keys(root, graph, context: "a"), keys(root, graph, context: "b")).count == 5)
+    }
+
+    @Test func buildDirectoriesAreNotHashed() throws {
+        let (root, graph) = try Self.fixtureCopy()
+        let before = keys(root, graph)
+        let junk = root.appendingPathComponent("Packages/Core/Sources/Core/.build")
+        try FileManager.default.createDirectory(at: junk, withIntermediateDirectories: true)
+        try "x".write(to: junk.appendingPathComponent("junk"), atomically: true, encoding: .utf8)
+        #expect(before == keys(root, graph))
+    }
+
+    @Test func remotePinIsPartOfTheKey() {
+        let id = TargetID(container: "P", name: "Tests")
+        let graph = TargetGraph(targets: [
+            Target(id: id, kind: .packageTests, external: [ExternalDependency(package: "dep", product: "Dep")]),
+        ])
+        let paths = RepoPaths(root: URL(fileURLWithPath: "/nonexistent"))
+        let a = TargetHasher(graph: graph, paths: paths, pins: ["dep": "1.0.0@a"]).key(id, context: "")
+        let b = TargetHasher(graph: graph, paths: paths, pins: ["dep": "1.0.1@b"]).key(id, context: "")
+        #expect(a != b)
+    }
+}
+
+@Suite struct ParallelismTests {
+    static let appUI = Target(
+        id: TargetID(container: "App.xcodeproj", name: "AppUITests"), kind: .uiTests,
+        buildable: Buildable(blueprintID: "UI1", buildableName: "AppUITests.xctest", containerName: "App"))
+    static let packageUI = Target(
+        id: TargetID(container: "Packages/AppUI", name: "AppUITests"), kind: .packageTests,
+        buildable: Buildable(blueprintID: "AppUITests", buildableName: "AppUITests", containerName: "AppUI"))
+    static let core = Target(
+        id: TargetID(container: "Packages/Core", name: "CoreTests"), kind: .packageTests,
+        buildable: Buildable(blueprintID: "CoreTests", buildableName: "CoreTests", containerName: "Core"))
+
+    @Test func offByDefault() {
+        let policy = ParallelPolicy(config: Config())
+        #expect(!policy.isParallel(Self.core))
+    }
+
+    @Test func serialTargetsMatchByNameOrByContainerAndName() {
+        let byName = ParallelPolicy(config: Config(parallelTesting: true, serialTargets: ["CoreTests"]))
+        #expect(!byName.isParallel(Self.core))
+        #expect(byName.isParallel(Self.appUI))
+
+        // A bare name matches every target with that name; container:name picks one.
+        let scoped = ParallelPolicy(config: Config(parallelTesting: true, serialTargets: ["Packages/AppUI:AppUITests"]))
+        #expect(!scoped.isParallel(Self.packageUI))
+        #expect(scoped.isParallel(Self.appUI))
+
+        let globbed = ParallelPolicy(config: Config(parallelTesting: true, serialTargets: ["Packages/**"]))
+        #expect(!globbed.isParallel(Self.core))
+        #expect(globbed.isParallel(Self.appUI))
+    }
+
+    @Test func schemeMarksEachTestableFromThePolicy() {
+        let ws = GeneratedWorkspace(repoRoot: URL(fileURLWithPath: "/r"), baseDirectory: URL(fileURLWithPath: "/c"))
+        let policy = ParallelPolicy(config: Config(parallelTesting: true, serialTargets: ["CoreTests"]))
+        let xml = ws.schemeXML(for: [Self.appUI, Self.core], parallelizable: policy.isParallel)
+        let appLine = try! #require(xml.components(separatedBy: "\n").first { $0.contains("TestableReference") })
+        #expect(appLine.contains(#"parallelizable = "YES""#))
+        #expect(xml.components(separatedBy: #"parallelizable = "NO""#).count == 2)
+    }
+
+    @Test func workersBecomeAnXcodebuildArgument() {
+        #expect(ParallelPolicy(config: Config(parallelTesting: true, parallelWorkers: 3)).xcodebuildArguments
+            == ["-parallel-testing-worker-count", "3"])
+        #expect(ParallelPolicy(config: Config(parallelTesting: true)).xcodebuildArguments.isEmpty)
+        #expect(ParallelPolicy(config: Config(parallelTesting: false, parallelWorkers: 3)).xcodebuildArguments.isEmpty)
+    }
+
+    @Test func parsesParallelismConfig() throws {
+        let config = try Config.parse("""
+        parallelTesting: true
+        parallelWorkers: 4
+        serialTargets: [Pawsitive.xcodeproj:PawsitiveUITests]
+        """)
+        #expect(config.parallelTesting && config.parallelWorkers == 4)
+        #expect(config.serialTargets == ["Pawsitive.xcodeproj:PawsitiveUITests"])
+    }
+}

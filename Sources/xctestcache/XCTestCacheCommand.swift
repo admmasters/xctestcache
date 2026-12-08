@@ -7,7 +7,7 @@ struct XCTestCacheCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "xctestcache",
         abstract: "Run only the Xcode test targets affected by a change.",
-        subcommands: [Explain.self, Graph.self]
+        subcommands: [Run.self, Explain.self, Graph.self]
     )
 }
 
@@ -19,6 +19,11 @@ struct CommonOptions: ParsableArguments {
     var noPrepare = false
 
     func load() throws -> (root: URL, config: Config, graph: TargetGraph) {
+        let (root, config, graph, _) = try loadWithEntry()
+        return (root, config, graph)
+    }
+
+    func loadWithEntry() throws -> (root: URL, config: Config, graph: TargetGraph, entry: Entry) {
         let start = URL(fileURLWithPath: root ?? FileManager.default.currentDirectoryPath)
         let repoRoot = try ChangeSet.repoRoot(from: start)
         let config = try Config.load(repoRoot: repoRoot)
@@ -28,7 +33,7 @@ struct CommonOptions: ParsableArguments {
         let entry = try Entry.resolve(config: config, repoRoot: repoRoot)
         let paths = RepoPaths(root: repoRoot)
         let graph = try GraphBuilder(paths: paths, projectInputs: config.prepare.inputs).build(entry)
-        return (repoRoot, config, graph)
+        return (repoRoot, config, graph, entry)
     }
 }
 
@@ -77,5 +82,51 @@ struct Graph: ParsableCommand {
                 print("  → external \(ext.package):\(ext.product)")
             }
         }
+    }
+}
+
+struct Run: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "Run test targets whose cache key has no recorded pass, and record the passes."
+    )
+
+    @OptionGroup var common: CommonOptions
+
+    @Option(help: "xcodebuild-style destination (default: `destination` in the config).")
+    var destination: String?
+
+    @Flag(help: "Show what would run and what is cached, without running anything.")
+    var dryRun = false
+
+    @Flag(help: "Ignore cached passes and run every test target. Passes are still recorded.")
+    var noCache = false
+
+    @Flag(help: "Don't record passes.")
+    var noRecord = false
+
+    @Flag(help: "Leave out UI test bundles.")
+    var skipUI = false
+
+    @Flag(name: .shortAndLong, help: "Show full xcodebuild output and cache keys.")
+    var verbose = false
+
+    func run() throws {
+        let (root, config, graph, entry) = try common.loadWithEntry()
+        guard let spec = destination ?? config.destination else {
+            throw ValidationError("Set `destination` in \(Config.fileName) or pass --destination, e.g. 'platform=iOS Simulator,name=iPhone 17e'.")
+        }
+        let resolved = try DestinationResolver.resolve(spec)
+        let cache = LocalCache()
+        let workspace = GeneratedWorkspace(repoRoot: root)
+        let plan = try RunPlanner(graph: graph, paths: RepoPaths(root: root), entry: entry, config: config, workspace: workspace)
+            .plan(destination: resolved, cache: cache, skipUI: skipUI, ignoreCache: noCache)
+
+        print(RunReportText.plan(plan, verbose: verbose))
+        if dryRun || plan.toRun.isEmpty { return }
+
+        let runner = TestRunner(workspace: workspace, repoRoot: root, config: config, cache: cache, record: !noRecord, verbose: verbose)
+        let report = try runner.run(plan) { print($0) }
+        print(RunReportText.result(report))
+        if !report.succeeded { throw ExitCode.failure }
     }
 }

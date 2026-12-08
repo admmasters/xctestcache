@@ -17,7 +17,11 @@ public struct PackageTargets {
         for package in packages {
             let container = paths.relative(package.directory.path)
             for t in package.manifest.targets {
-                var target = Target(id: TargetID(container: container, name: t.name), kind: Self.kind(t.type))
+                var target = Target(
+                    id: TargetID(container: container, name: t.name),
+                    kind: Self.kind(t.type),
+                    buildable: Buildable(blueprintID: t.name, buildableName: t.name, containerName: package.manifest.name)
+                )
                 let dir = Self.targetDirectory(t, in: package.directory)
                 target.owned.insert(.directory(paths.relative(dir.path)))
                 for file in Self.manifestFiles + Self.versionedManifests(in: package.directory) {

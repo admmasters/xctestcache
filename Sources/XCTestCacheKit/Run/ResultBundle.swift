@@ -1,0 +1,88 @@
+import Foundation
+
+/// Per-bundle outcomes read from an `.xcresult`.
+public struct BundleResult: Sendable, Equatable {
+    /// Container (project or package name) from the node URL, when present.
+    public let containerName: String?
+    public let name: String
+    public let passed: Bool
+    public let testCount: Int
+    public let durationSeconds: Double
+    /// Tests that passed only after a failed earlier attempt.
+    public let flakyTests: [String]
+    public let failedTests: [String]
+}
+
+public enum ResultBundle {
+    /// Reads `xcresulttool get test-results tests`.
+    public static func read(_ xcresult: URL) throws -> [BundleResult] {
+        let json = try Shell.run(
+            ["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", xcresult.path],
+            in: URL(fileURLWithPath: "/")
+        )
+        return try parse(Data(json.utf8))
+    }
+
+    public static func parse(_ data: Data) throws -> [BundleResult] {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        var bundles: [BundleResult] = []
+
+        func visit(_ node: [String: Any]) {
+            let type = node["nodeType"] as? String ?? ""
+            if type == "Unit test bundle" || type == "UI test bundle" {
+                bundles.append(bundle(node))
+                return
+            }
+            for child in node["children"] as? [[String: Any]] ?? [] { visit(child) }
+        }
+        for node in root["testNodes"] as? [[String: Any]] ?? [] { visit(node) }
+        return bundles
+    }
+
+    private static func bundle(_ node: [String: Any]) -> BundleResult {
+        var count = 0
+        var duration = 0.0
+        var flaky: [String] = []
+        var failed: [String] = []
+
+        func visit(_ n: [String: Any], path: [String]) {
+            let type = n["nodeType"] as? String ?? ""
+            let name = n["name"] as? String ?? "?"
+            if type == "Test Case" {
+                count += 1
+                duration += n["durationInSeconds"] as? Double ?? 0
+                let id = (path + [name]).joined(separator: "/")
+                let result = n["result"] as? String ?? ""
+                let repetitions = (n["children"] as? [[String: Any]] ?? []).filter { $0["nodeType"] as? String == "Repetition" }
+                if result == "Failed" {
+                    failed.append(id)
+                } else if repetitions.contains(where: { $0["result"] as? String == "Failed" }) {
+                    flaky.append(id)
+                }
+                return
+            }
+            let next = type == "Test Suite" ? path + [name] : path
+            for child in n["children"] as? [[String: Any]] ?? [] { visit(child, path: next) }
+        }
+        let name = node["name"] as? String ?? "?"
+        for child in node["children"] as? [[String: Any]] ?? [] { visit(child, path: []) }
+
+        // test://com.apple.xcode/<container>/<bundle>
+        var container: String?
+        if let url = node["nodeIdentifierURL"] as? String {
+            let parts = url.replacingOccurrences(of: "test://", with: "").split(separator: "/")
+            if parts.count >= 3 { container = String(parts[parts.count - 2]) }
+        }
+
+        let result = node["result"] as? String ?? ""
+        return BundleResult(
+            containerName: container,
+            name: name,
+            passed: (result == "Passed" || result == "Expected Failure") && failed.isEmpty,
+            testCount: count,
+            durationSeconds: duration,
+            flakyTests: flaky,
+            failedTests: failed
+        )
+    }
+}

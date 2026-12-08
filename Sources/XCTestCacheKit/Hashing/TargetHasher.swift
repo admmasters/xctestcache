@@ -1,0 +1,166 @@
+import CryptoKit
+import Foundation
+
+public enum XCTestCacheVersion {
+    /// Part of every cache key. Bump when hashing or result semantics change.
+    public static let current = "0.1.0"
+}
+
+/// Content hashes for targets.
+///
+/// A target's hash covers the files it owns, the hashes of everything it depends
+/// on (recursively), and the resolved versions of its remote dependencies. A test
+/// target's cache key adds the run context (toolchain, simulator, config).
+public final class TargetHasher {
+    public let graph: TargetGraph
+    public let paths: RepoPaths
+    /// Remote package identity → resolved revision/version.
+    public let pins: [String: String]
+
+    private var fileDigests: [String: String] = [:]
+    private var targetHashes: [TargetID: String] = [:]
+    private var inProgress: Set<TargetID> = []
+
+    /// Directory entries that never affect a build.
+    static let skippedNames: Set<String> = [".build", ".swiftpm", "DerivedData", "xcuserdata", ".DS_Store", ".git"]
+
+    public init(graph: TargetGraph, paths: RepoPaths, pins: [String: String]) {
+        self.graph = graph
+        self.paths = paths
+        self.pins = pins
+    }
+
+    public func hash(_ id: TargetID) -> String {
+        if let cached = targetHashes[id] { return cached }
+        guard let target = graph.targets[id] else { return Self.sha("missing-target:\(id)") }
+        guard !inProgress.contains(id) else { return Self.sha("cycle:\(id)") }
+        inProgress.insert(id)
+        defer { inProgress.remove(id) }
+
+        var lines = ["target \(id)", "kind \(target.kind.rawValue)"]
+        for owned in target.owned.sorted(by: Self.order) {
+            switch owned {
+            case let .file(path):
+                lines.append("file \(path) \(digest(of: path))")
+            case let .directory(path):
+                lines.append("dir \(path)")
+                for file in files(under: path) {
+                    lines.append("  \(file) \(digest(of: file))")
+                }
+            }
+        }
+        for dep in target.dependencies.sorted() {
+            lines.append("dep \(dep) \(hash(dep))")
+        }
+        for ext in target.external.sorted(by: { ($0.package, $0.product) < ($1.package, $1.product) }) {
+            let pin = pins[ext.package] ?? (ext.package == "unknown" ? allPins : "unresolved")
+            lines.append("external \(ext.package):\(ext.product) \(pin)")
+        }
+        let result = Self.sha(lines.joined(separator: "\n"))
+        targetHashes[id] = result
+        return result
+    }
+
+    /// The cache key for a test target in a run context.
+    public func key(_ id: TargetID, context: String) -> String {
+        Self.sha("xctestcache \(XCTestCacheVersion.current)\n\(hash(id))\n\(context)")
+    }
+
+    /// Digest of files no target owns and no ignore pattern matches. They go into
+    /// every key, so changing one reruns everything (fail safe).
+    public func unownedDigest(repoFiles: [String], ignore: [Glob]) -> (digest: String, files: [String]) {
+        let unowned = repoFiles.filter { file in
+            !ignore.contains { $0.matches(file) } && graph.owners(of: file, existsOnDisk: true).isEmpty
+        }.sorted()
+        let lines = unowned.map { "\($0) \(digest(of: $0))" }
+        return (Self.sha(lines.joined(separator: "\n")), unowned)
+    }
+
+    public func digest(of relativePath: String) -> String {
+        if let d = fileDigests[relativePath] { return d }
+        let url = paths.absolute(relativePath)
+        let d: String
+        if let data = try? Data(contentsOf: url, options: .mappedIfSafe) {
+            d = Self.sha(data)
+        } else if let dest = try? FileManager.default.destinationOfSymbolicLink(atPath: url.path) {
+            d = Self.sha("symlink:\(dest)")
+        } else {
+            d = "missing"
+        }
+        fileDigests[relativePath] = d
+        return d
+    }
+
+    private var allPins: String {
+        pins.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ",")
+    }
+
+    /// Repo-relative paths of regular files under a directory, sorted.
+    func files(under relativeDir: String) -> [String] {
+        let root = paths.absolute(relativeDir)
+        guard let enumerator = FileManager.default.enumerator(
+            at: root,
+            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+            options: []
+        ) else { return [] }
+        var result: [String] = []
+        for case let url as URL in enumerator {
+            if Self.skippedNames.contains(url.lastPathComponent) {
+                enumerator.skipDescendants()
+                continue
+            }
+            let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            if values?.isRegularFile == true || values?.isSymbolicLink == true {
+                result.append(paths.relative(url.path))
+            }
+        }
+        return result.sorted()
+    }
+
+    static func order(_ a: OwnedPath, _ b: OwnedPath) -> Bool {
+        func k(_ p: OwnedPath) -> String {
+            switch p {
+            case let .file(f): "f:" + f
+            case let .directory(d): "d:" + d
+            }
+        }
+        return k(a) < k(b)
+    }
+
+    public static func sha(_ string: String) -> String { sha(Data(string.utf8)) }
+
+    public static func sha(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// Reads resolved remote package versions.
+public enum ResolvedPins {
+    /// Where Xcode keeps `Package.resolved` for an entry point.
+    public static func file(for entry: Entry) -> URL {
+        switch entry {
+        case let .workspace(url): url.appendingPathComponent("xcshareddata/swiftpm/Package.resolved")
+        case let .project(url): url.appendingPathComponent("project.xcworkspace/xcshareddata/swiftpm/Package.resolved")
+        case let .package(url): url.appendingPathComponent("Package.resolved")
+        }
+    }
+
+    /// identity → "version@revision" (or branch/revision when unversioned).
+    public static func parse(_ data: Data) throws -> [String: String] {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        // v2/v3: {"pins": [...]}; v1: {"object": {"pins": [...]}}
+        let pins = root["pins"] as? [[String: Any]]
+            ?? (root["object"] as? [String: Any])?["pins"] as? [[String: Any]]
+            ?? []
+        var result: [String: String] = [:]
+        for pin in pins {
+            let identity = (pin["identity"] as? String ?? (pin["package"] as? String)?.lowercased() ?? "")
+            guard !identity.isEmpty else { continue }
+            let state = pin["state"] as? [String: Any] ?? [:]
+            let version = state["version"] as? String ?? state["branch"] as? String ?? "-"
+            let revision = state["revision"] as? String ?? "-"
+            result[identity] = "\(version)@\(revision)"
+        }
+        return result
+    }
+}

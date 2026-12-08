@@ -16,7 +16,7 @@ Decided 2026-12-08 in a design grilling session.
 | Cache | Local per-machine cache + shared S3-compatible store (S3 / R2 / MinIO). **CI writes, developers read-only.** Entry = small JSON keyed by target hash: status, Xcode build, commit, timestamp, run link. 30-day lifecycle expiry. |
 | UI tests | Just another hashed target (hash includes the host app graph). `--skip-ui` for local runs. |
 | Unowned changed files | Force a full run, unless matched by the config ignore list (`docs/**`, `*.md`, …). Fail safe. |
-| Execution | Generate one temporary `.xctestplan` with all affected test targets → single `xcodebuild test`. Parse `.xcresult` and record each target's result independently. |
+| Execution | *(revised in Phase 2)* A generated workspace per repo, outside the repo (`~/Library/Caches/xctestcache/workspaces/…`), references every project and local package, with a per-user scheme listing the test targets to run → `xcodebuild test`. Needed because `xcodebuild` can't see test targets of packages the project only reaches transitively; also keeps the user's repo untouched and DerivedData warm. Same-named test modules can't share a build, so targets are split into batches with unique names (usually one). Parse `.xcresult` and record each target's result independently. |
 | Flaky tests | `-retry-tests-on-failure -test-iterations 2`. Pass-after-retry is cached but flagged flaky. Failures never cached. Config `quarantine` list. |
 | Where | Local dev and CI, same command. Nightly full (no-skip) run on `main`. GitHub Actions first, AWS via OIDC. |
 | Distribution | Swift package CLI via Homebrew + Mint; thin GitHub Action. Config `.xctestcache.yml` at repo root; zero-config for a single-scheme `.xcodeproj`. |
@@ -44,7 +44,7 @@ Decided 2026-12-08 in a design grilling session.
 
 0. ✅ **Spike** — done 2026-12-08, see `docs/spike.md`. Pawsitive pins `swift-snapshot-testing` exactly instead of committing `Package.resolved`.
 1. ✅ **Graph** — done 2026-12-08. Package skeleton, `prepare` hook, XcodeProj loading, local packages via `swift package dump-package` (offline, no resolution), file→target ownership, `explain` in git-diff mode. Exit check passed: see `docs/validation.md`.
-2. **Hashing + local cache** — target hashes, local cache, `.xctestplan` generation, `.xcresult` parsing, per-target recording.
+2. ✅ **Hashing + local cache** — done 2026-12-08. Target hashes, local cache, generated workspace + scheme, `.xcresult` parsing, per-target recording, `xctestcache run`. Parallel testing is opt-in (`parallelTesting`, `serialTargets`, `parallelWorkers`). See `docs/validation.md`.
 3. **Shared cache + CI**
    - 3a: S3 backend developed and tested locally against **MinIO in Docker**. No AWS.
    - 3b: AWS bucket + IAM/OIDC (infra as code), GitHub Action, Markdown summary, nightly full run, Pawsitive CI.
@@ -52,4 +52,4 @@ Decided 2026-12-08 in a design grilling session.
 
 ## Future
 
-Per-test-case result caching, coverage-based selection, build caching, other CI providers.
+Per-test-case result caching, coverage-based selection, build caching, other CI providers. Running batches concurrently on separate simulators (each needs its own DerivedData, so shared targets build twice; ~60 s gain on Pawsitive, so deferred in favour of CI sharding).

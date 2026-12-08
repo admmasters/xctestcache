@@ -11,6 +11,15 @@ import Yams
 /// ignore:
 ///   - docs/**
 ///   - "*.md"
+/// destination: platform=iOS Simulator,name=iPhone 17e,OS=latest
+/// testIterations: 2                  # 1 + retries for a failing test
+/// parallelTesting: false             # run tests on simulator clones (off, as in Xcode's default)
+/// serialTargets: [Packages/UI:UITests] # keep these serial when parallelTesting is on
+/// parallelWorkers: 4                 # simulator clones to use (default: Xcode decides)
+/// xcodebuildArguments: [-skipMacroValidation]
+/// hash:                              # extra inputs for every test target's cache key
+///   files: [.env.test]
+///   env: [API_STAGE]
 /// ```
 public struct Config: Sendable, Equatable {
     public struct Prepare: Sendable, Equatable, Decodable {
@@ -31,20 +40,65 @@ public struct Config: Sendable, Equatable {
         enum CodingKeys: String, CodingKey { case command, inputs }
     }
 
+    public struct HashInputs: Sendable, Equatable, Decodable {
+        public var files: [String]
+        public var env: [String]
+
+        public init(files: [String] = [], env: [String] = []) {
+            self.files = files
+            self.env = env
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            files = try c.decodeIfPresent([String].self, forKey: .files) ?? []
+            env = try c.decodeIfPresent([String].self, forKey: .env) ?? []
+        }
+
+        enum CodingKeys: String, CodingKey { case files, env }
+    }
+
     public var workspace: String?
     public var project: String?
     public var package: String?
     public var prepare: Prepare
     public var ignore: [String]
+    public var destination: String?
+    public var testIterations: Int
+    public var parallelTesting: Bool
+    public var serialTargets: [String]
+    public var parallelWorkers: Int?
+    public var xcodebuildArguments: [String]
+    public var hash: HashInputs
 
     public static let fileName = ".xctestcache.yml"
 
-    public init(workspace: String? = nil, project: String? = nil, package: String? = nil, prepare: Prepare = Prepare(), ignore: [String] = []) {
+    public init(
+        workspace: String? = nil,
+        project: String? = nil,
+        package: String? = nil,
+        prepare: Prepare = Prepare(),
+        ignore: [String] = [],
+        destination: String? = nil,
+        testIterations: Int = 2,
+        parallelTesting: Bool = false,
+        serialTargets: [String] = [],
+        parallelWorkers: Int? = nil,
+        xcodebuildArguments: [String] = [],
+        hash: HashInputs = HashInputs()
+    ) {
         self.workspace = workspace
         self.project = project
         self.package = package
         self.prepare = prepare
         self.ignore = ignore
+        self.destination = destination
+        self.testIterations = testIterations
+        self.parallelTesting = parallelTesting
+        self.serialTargets = serialTargets
+        self.parallelWorkers = parallelWorkers
+        self.xcodebuildArguments = xcodebuildArguments
+        self.hash = hash
     }
 
     public static func load(repoRoot: URL) throws -> Config {
@@ -60,10 +114,30 @@ public struct Config: Sendable, Equatable {
             var package: String?
             var prepare: Prepare?
             var ignore: [String]?
+            var destination: String?
+            var testIterations: Int?
+            var parallelTesting: Bool?
+            var serialTargets: [String]?
+            var parallelWorkers: Int?
+            var xcodebuildArguments: [String]?
+            var hash: HashInputs?
         }
         guard !yaml.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return Config() }
         let raw = try YAMLDecoder().decode(Raw.self, from: yaml)
-        return Config(workspace: raw.workspace, project: raw.project, package: raw.package, prepare: raw.prepare ?? Prepare(), ignore: raw.ignore ?? [])
+        return Config(
+            workspace: raw.workspace,
+            project: raw.project,
+            package: raw.package,
+            prepare: raw.prepare ?? Prepare(),
+            ignore: raw.ignore ?? [],
+            destination: raw.destination,
+            testIterations: raw.testIterations ?? 2,
+            parallelTesting: raw.parallelTesting ?? false,
+            serialTargets: raw.serialTargets ?? [],
+            parallelWorkers: raw.parallelWorkers,
+            xcodebuildArguments: raw.xcodebuildArguments ?? [],
+            hash: raw.hash ?? HashInputs()
+        )
     }
 }
 

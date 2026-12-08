@@ -1,0 +1,225 @@
+{
+  "devices" : [
+    {
+      "architecture" : "arm64",
+      "deviceId" : "3700E7C2-AC47-4AA4-B506-3E8CD21DB722",
+      "deviceName" : "iPhone 17e",
+      "modelName" : "iPhone 17e",
+      "osBuildNumber" : "24B8117",
+      "osVersion" : "27.2",
+      "platform" : "iOS Simulator"
+    }
+  ],
+  "testNodes" : [
+    {
+      "children" : [
+        {
+          "children" : [
+            {
+              "children" : [
+                {
+                  "duration" : "4s",
+                  "durationInSeconds" : 4.30380392074585,
+                  "name" : "testLaunch()",
+                  "nodeIdentifier" : "LaunchTests/testLaunch()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/SampleApp/AppUITests/LaunchTests/testLaunch",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                }
+              ],
+              "name" : "LaunchTests",
+              "nodeIdentifierURL" : "test://com.apple.xcode/SampleApp/AppUITests/LaunchTests",
+              "nodeType" : "Test Suite",
+              "result" : "Passed"
+            }
+          ],
+          "name" : "AppUITests",
+          "nodeIdentifierURL" : "test://com.apple.xcode/SampleApp/AppUITests",
+          "nodeType" : "UI test bundle",
+          "result" : "Passed"
+        },
+        {
+          "children" : [
+            {
+              "children" : [
+                {
+                  "children" : [
+                    {
+                      "name" : "Issue recorded: first attempt fails",
+                      "nodeType" : "Failure Message",
+                      "sourceLocation" : {
+                        "filePath" : "/path/to/SampleApp/Packages/Feature/Tests/FeatureTests/FeatureTests.swift",
+                        "lineNumber" : 10
+                      }
+                    }
+                  ],
+                  "duration" : "0.0025s",
+                  "durationInSeconds" : 0.002504110336303711,
+                  "name" : "First Run",
+                  "nodeIdentifier" : "1",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/Feature/FeatureTests/flaky()?i=1",
+                  "nodeType" : "Repetition",
+                  "result" : "Failed"
+                },
+                {
+                  "duration" : "0.000041s",
+                  "durationInSeconds" : 4.100799560546875e-05,
+                  "name" : "Retry 1",
+                  "nodeIdentifier" : "2",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/Feature/FeatureTests/flaky()?i=2",
+                  "nodeType" : "Repetition",
+                  "result" : "Passed"
+                }
+              ],
+              "details" : "⚠️ Passed after 1 retry",
+              "duration" : "0.0013s",
+              "durationInSeconds" : 0.0012725591659545898,
+              "name" : "flaky()",
+              "nodeIdentifier" : "flaky()",
+              "nodeIdentifierURL" : "test://com.apple.xcode/Feature/FeatureTests/flaky()",
+              "nodeType" : "Test Case",
+              "result" : "Passed"
+            },
+            {
+              "duration" : "0.000094s",
+              "durationInSeconds" : 9.393692016601562e-05,
+              "name" : "greeting()",
+              "nodeIdentifier" : "greeting()",
+              "nodeIdentifierURL" : "test://com.apple.xcode/Feature/FeatureTests/greeting()",
+              "nodeType" : "Test Case",
+              "result" : "Passed"
+            }
+          ],
+          "name" : "FeatureTests",
+          "nodeIdentifierURL" : "test://com.apple.xcode/Feature/FeatureTests",
+          "nodeType" : "Unit test bundle",
+          "result" : "Passed"
+        },
+        {
+          "children" : [
+            {
+              "children" : [
+                {
+                  "children" : [
+                    {
+                      "children" : [
+                        {
+                          "name" : "failed - always fails",
+                          "nodeType" : "Failure Message",
+                          "sourceLocation" : {
+                            "filePath" : "/path/to/SampleApp/AppTests/AppTests.swift",
+                            "lineNumber" : 12
+                          }
+                        }
+                      ],
+                      "duration" : "0.22s",
+                      "durationInSeconds" : 0.21706199645996094,
+                      "name" : "First Run",
+                      "nodeIdentifier" : "1",
+                      "nodeIdentifierURL" : "test://com.apple.xcode/SampleApp/AppTests/AppTests/testBroken?i=1",
+                      "nodeType" : "Repetition",
+                      "result" : "Failed"
+                    },
+                    {
+                      "children" : [
+                        {
+                          "name" : "failed - always fails",
+                          "nodeType" : "Failure Message",
+                          "sourceLocation" : {
+                            "filePath" : "/path/to/SampleApp/AppTests/AppTests.swift",
+                            "lineNumber" : 12
+                          }
+                        }
+                      ],
+                      "duration" : "0.0016s",
+                      "durationInSeconds" : 0.0015549659729003906,
+                      "name" : "Retry 1",
+                      "nodeIdentifier" : "2",
+                      "nodeIdentifierURL" : "test://com.apple.xcode/SampleApp/AppTests/AppTests/testBroken?i=2",
+                      "nodeType" : "Repetition",
+                      "result" : "Failed"
+                    }
+                  ],
+                  "details" : "Failed after 2 retries",
+                  "duration" : "0.11s",
+                  "durationInSeconds" : 0.10930848121643066,
+                  "name" : "testBroken()",
+                  "nodeIdentifier" : "AppTests/testBroken()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/SampleApp/AppTests/AppTests/testBroken",
+                  "nodeType" : "Test Case",
+                  "result" : "Failed"
+                },
+                {
+                  "duration" : "0.00054s",
+                  "durationInSeconds" : 0.0005400180816650391,
+                  "name" : "testExample()",
+                  "nodeIdentifier" : "AppTests/testExample()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/SampleApp/AppTests/AppTests/testExample",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                },
+                {
+                  "children" : [
+                    {
+                      "children" : [
+                        {
+                          "name" : "failed - first attempt fails",
+                          "nodeType" : "Failure Message",
+                          "sourceLocation" : {
+                            "filePath" : "/path/to/SampleApp/AppTests/AppTests.swift",
+                            "lineNumber" : 9
+                          }
+                        }
+                      ],
+                      "duration" : "0.0012s",
+                      "durationInSeconds" : 0.0012420415878295898,
+                      "name" : "First Run",
+                      "nodeIdentifier" : "1",
+                      "nodeIdentifierURL" : "test://com.apple.xcode/SampleApp/AppTests/AppTests/testFlaky?i=1",
+                      "nodeType" : "Repetition",
+                      "result" : "Failed"
+                    },
+                    {
+                      "duration" : "0.00058s",
+                      "durationInSeconds" : 0.0005810260772705078,
+                      "name" : "Retry 1",
+                      "nodeIdentifier" : "2",
+                      "nodeIdentifierURL" : "test://com.apple.xcode/SampleApp/AppTests/AppTests/testFlaky?i=2",
+                      "nodeType" : "Repetition",
+                      "result" : "Passed"
+                    }
+                  ],
+                  "details" : "⚠️ Passed after 1 retry",
+                  "duration" : "0.00091s",
+                  "durationInSeconds" : 0.0009115338325500488,
+                  "name" : "testFlaky()",
+                  "nodeIdentifier" : "AppTests/testFlaky()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/SampleApp/AppTests/AppTests/testFlaky",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                }
+              ],
+              "name" : "AppTests",
+              "nodeIdentifierURL" : "test://com.apple.xcode/SampleApp/AppTests/AppTests",
+              "nodeType" : "Test Suite",
+              "result" : "Failed"
+            }
+          ],
+          "name" : "AppTests",
+          "nodeIdentifierURL" : "test://com.apple.xcode/SampleApp/AppTests",
+          "nodeType" : "Unit test bundle",
+          "result" : "Failed"
+        }
+      ],
+      "name" : "xctestcache",
+      "nodeType" : "Test Plan",
+      "result" : "Failed"
+    }
+  ],
+  "testPlanConfigurations" : [
+    {
+      "configurationId" : "1",
+      "configurationName" : "Test Scheme Action"
+    }
+  ]
+}

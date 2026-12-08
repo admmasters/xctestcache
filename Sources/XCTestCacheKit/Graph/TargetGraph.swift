@@ -67,9 +67,27 @@ public struct ExternalDependency: Hashable, Sendable, Codable {
     }
 }
 
+/// What a generated scheme needs to reference a target, and what `.xcresult`
+/// calls its container (`test://com.apple.xcode/<containerName>/<bundle>`).
+public struct Buildable: Hashable, Sendable, Codable {
+    /// Xcode object ID for project targets; the target name for package targets.
+    public let blueprintID: String
+    /// `Foo.xctest` for project targets; the target name for package targets.
+    public let buildableName: String
+    /// Project name (without `.xcodeproj`) or package name.
+    public let containerName: String
+
+    public init(blueprintID: String, buildableName: String, containerName: String) {
+        self.blueprintID = blueprintID
+        self.buildableName = buildableName
+        self.containerName = containerName
+    }
+}
+
 public struct Target: Sendable, Codable {
     public let id: TargetID
     public let kind: TargetKind
+    public var buildable: Buildable?
     public var owned: Set<OwnedPath>
     public var dependencies: Set<TargetID>
     public var external: Set<ExternalDependency>
@@ -83,10 +101,12 @@ public struct Target: Sendable, Codable {
         owned: Set<OwnedPath> = [],
         dependencies: Set<TargetID> = [],
         external: Set<ExternalDependency> = [],
-        sourceDirectories: Set<String> = []
+        sourceDirectories: Set<String> = [],
+        buildable: Buildable? = nil
     ) {
         self.id = id
         self.kind = kind
+        self.buildable = buildable
         self.owned = owned
         self.dependencies = dependencies
         self.external = external
@@ -108,6 +128,7 @@ public struct TargetGraph: Sendable {
             existing.dependencies.formUnion(target.dependencies)
             existing.external.formUnion(target.external)
             existing.sourceDirectories.formUnion(target.sourceDirectories)
+            existing.buildable = existing.buildable ?? target.buildable
             targets[target.id] = existing
         } else {
             targets[target.id] = target
