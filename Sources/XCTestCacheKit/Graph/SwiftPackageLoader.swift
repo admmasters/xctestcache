@@ -115,6 +115,10 @@ public enum SwiftPackageLoader {
                 loaded[package.directory] = package
                 for case let .local(_, _, path) in package.manifest.dependencies {
                     let dep = standardise(URL(fileURLWithPath: path, relativeTo: package.directory))
+                    // SwiftPM dedupes local packages by identity, so a dependency path that
+                    // doesn't exist can be harmless when another package reaches the same
+                    // package by a valid path. Skip it rather than failing the whole load.
+                    guard FileManager.default.fileExists(atPath: dep.appendingPathComponent("Package.swift").path) else { continue }
                     if loaded[dep] == nil, !batch.contains(dep) { frontier.insert(dep) }
                 }
             }

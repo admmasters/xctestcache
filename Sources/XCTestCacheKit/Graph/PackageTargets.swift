@@ -22,7 +22,8 @@ public struct PackageTargets {
                     kind: Self.kind(t.type),
                     buildable: Buildable(blueprintID: t.name, buildableName: t.name, containerName: package.manifest.name)
                 )
-                let dir = Self.targetDirectory(t, in: package.directory)
+                let sole = package.manifest.targets.filter { $0.type == t.type }.count == 1
+                let dir = Self.targetDirectory(t, in: package.directory, soleOfKind: sole)
                 target.owned.insert(.directory(paths.relative(dir.path)))
                 for file in Self.manifestFiles + Self.versionedManifests(in: package.directory) {
                     target.owned.insert(.file(Self.join(container, file)))
@@ -58,7 +59,9 @@ public struct PackageTargets {
         }
     }
 
-    static func targetDirectory(_ t: PackageManifest.Target, in packageDir: URL) -> URL {
+    /// `soleOfKind`: the package has one target of this type. SwiftPM then also accepts
+    /// its sources directly under `Sources/` (or `Tests/`), with no `<TargetName>` folder.
+    static func targetDirectory(_ t: PackageManifest.Target, in packageDir: URL, soleOfKind: Bool = false) -> URL {
         if let path = t.path { return packageDir.appendingPathComponent(path) }
         let roots: [String] = switch t.type {
         case "test": ["Tests", "Sources", "Source", "src", "srcs"]
@@ -69,6 +72,12 @@ public struct PackageTargets {
         for root in roots {
             let candidate = packageDir.appendingPathComponent(root).appendingPathComponent(t.name)
             if fm.fileExists(atPath: candidate.path) { return candidate }
+        }
+        if soleOfKind {
+            for root in roots {
+                let candidate = packageDir.appendingPathComponent(root)
+                if fm.fileExists(atPath: candidate.path) { return candidate }
+            }
         }
         return packageDir.appendingPathComponent(roots[0]).appendingPathComponent(t.name)
     }

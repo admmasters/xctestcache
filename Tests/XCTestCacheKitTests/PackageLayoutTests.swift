@@ -1,0 +1,87 @@
+import Foundation
+import Testing
+@testable import XCTestCacheKit
+
+/// Layouts found in a large real app that the sample app doesn't cover.
+@Suite struct PackageLayoutTests {
+    private func tempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xctestcache-layout-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func write(_ text: String, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try text.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private func target(_ name: String, type: String) -> PackageManifest.Target {
+        PackageManifest.Target(name: name, type: type, path: nil, dependencies: [])
+    }
+
+    @Test func soleTargetCanKeepItsSourcesDirectlyInSources() throws {
+        let pkg = try tempDir()
+        try write("", to: pkg.appendingPathComponent("Sources/Components/Button.swift"))
+        let dir = PackageTargets.targetDirectory(target("UI", type: "regular"), in: pkg, soleOfKind: true)
+        #expect(dir.lastPathComponent == "Sources")
+    }
+
+    @Test func soleTestTargetCanKeepItsSourcesDirectlyInTests() throws {
+        let pkg = try tempDir()
+        try write("", to: pkg.appendingPathComponent("Tests/FlagTests.swift"))
+        let dir = PackageTargets.targetDirectory(target("FlagsTests", type: "test"), in: pkg, soleOfKind: true)
+        #expect(dir.lastPathComponent == "Tests")
+    }
+
+    @Test func namedFolderWinsOverTheSoleTargetFallback() throws {
+        let pkg = try tempDir()
+        try write("", to: pkg.appendingPathComponent("Sources/UI/Button.swift"))
+        let dir = PackageTargets.targetDirectory(target("UI", type: "regular"), in: pkg, soleOfKind: true)
+        #expect(dir.lastPathComponent == "UI")
+    }
+
+    @Test func oneOfSeveralTargetsDoesNotClaimTheWholeSourcesFolder() throws {
+        let pkg = try tempDir()
+        try write("", to: pkg.appendingPathComponent("Sources/Other/A.swift"))
+        let dir = PackageTargets.targetDirectory(target("UI", type: "regular"), in: pkg, soleOfKind: false)
+        #expect(dir.path.hasSuffix("Sources/UI"))
+    }
+
+    @Test func findsPackagesInASynchronizedFolderWithoutDescendingIntoThem() throws {
+        let root = try tempDir()
+        try write("", to: root.appendingPathComponent("A/Package.swift"))
+        try write("", to: root.appendingPathComponent("A/Nested/Package.swift"))
+        try write("", to: root.appendingPathComponent("Group/B/Package.swift"))
+        try write("", to: root.appendingPathComponent("Group/B/.build/checkouts/X/Package.swift"))
+        try write("", to: root.appendingPathComponent(".hidden/C/Package.swift"))
+        try write("", to: root.appendingPathComponent("App.xcodeproj/D/Package.swift"))
+        let base = root.resolvingSymlinksInPath().path + "/"
+        let found = XcodeProjectLoader.packages(under: root).map {
+            $0.resolvingSymlinksInPath().path.replacingOccurrences(of: base, with: "")
+        }
+        #expect(Set(found) == ["A", "Group/B"])
+    }
+
+    @Test func dependencyPathWithNoPackageIsSkipped() throws {
+        let root = try tempDir()
+        try write("""
+        // swift-tools-version: 5.9
+        import PackageDescription
+        let package = Package(name: "Core", targets: [.target(name: "Core")])
+        """, to: root.appendingPathComponent("Core/Package.swift"))
+        try write("", to: root.appendingPathComponent("Core/Sources/Core/Core.swift"))
+        try write("""
+        // swift-tools-version: 5.9
+        import PackageDescription
+        let package = Package(
+            name: "Feature",
+            dependencies: [.package(path: "../Core"), .package(name: "Typo", path: "../Missing/Core")],
+            targets: [.target(name: "Feature", dependencies: ["Core"])]
+        )
+        """, to: root.appendingPathComponent("Feature/Package.swift"))
+        try write("", to: root.appendingPathComponent("Feature/Sources/Feature/Feature.swift"))
+
+        let packages = try SwiftPackageLoader.load(roots: [root.appendingPathComponent("Feature")])
+        #expect(Set(packages.map(\.directory.lastPathComponent)) == ["Core", "Feature"])
+    }
+}

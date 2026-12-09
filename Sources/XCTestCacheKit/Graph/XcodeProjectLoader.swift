@@ -38,7 +38,31 @@ public struct XcodeProjectLoader {
                 roots.append(URL(fileURLWithPath: full))
             }
         }
+        // Xcode also treats every package inside a synchronized folder as a local
+        // package, with no package reference in the pbxproj.
+        for group in open.project.pbxproj.fileSystemSynchronizedRootGroups {
+            guard let full = try? group.fullPath(sourceRoot: open.sourceRoot.path) else { continue }
+            roots += Self.packages(under: URL(fileURLWithPath: full))
+        }
         return roots
+    }
+
+    /// Package directories under `dir`. Like Xcode, stops descending at a package.
+    static func packages(under dir: URL) -> [URL] {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: dir.appendingPathComponent("Package.swift").path) { return [dir] }
+        let skipped: Set<String> = [".build", "DerivedData", "node_modules", "Pods", "xcuserdata"]
+        guard let children = try? fm.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles]
+        ) else { return [] }
+        var found: [URL] = []
+        for child in children where !skipped.contains(child.lastPathComponent) {
+            let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard values?.isDirectory == true, values?.isSymbolicLink != true else { continue }
+            guard child.pathExtension != "xcodeproj", child.pathExtension != "xcworkspace" else { continue }
+            found += packages(under: child)
+        }
+        return found
     }
 
     /// Targets for one project.
