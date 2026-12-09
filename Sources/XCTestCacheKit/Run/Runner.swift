@@ -158,6 +158,14 @@ public struct TestRunner {
         let commit = Self.commit(repoRoot)
         var bundles: [URL] = []
 
+        if !batches.isEmpty {
+            // When xcodebuild boots the simulator itself, an app-hosted test bundle can wait
+            // ~600s before or after running (one target on a large app: 677s vs 157s).
+            // Booting it first, and leaving it booted, avoids that.
+            log("Booting \(plan.destination.name)…")
+            _ = try? Shell.run(["xcrun", "simctl", "bootstatus", plan.destination.udid, "-b"], in: repoRoot)
+        }
+
         for (index, batch) in batches.enumerated() {
             if batches.count > 1 {
                 log("Batch \(index + 1)/\(batches.count): \(batch.map(\.id.description).joined(separator: ", "))")
@@ -177,6 +185,13 @@ public struct TestRunner {
             }
             args += policy.xcodebuildArguments
             if !verbose { args.append("-quiet") }
+            // Tests run on one architecture. Local packages in the generated workspace
+            // only build the active one, so a project target that builds every
+            // architecture can't import them. Before user arguments, so they can override.
+            args.append("ONLY_ACTIVE_ARCH=YES")
+            // Diagnostics don't change results, and after a failure collecting them from the
+            // simulator can hang until xcodebuild's 600s timeout.
+            args += ["-collect-test-diagnostics", "never"]
             args += config.xcodebuildArguments
             log("$ " + args.map { $0.contains(" ") ? "'\($0)'" : $0 }.joined(separator: " "))
             _ = Self.runInheritingOutput(args, in: repoRoot)
