@@ -59,14 +59,21 @@ public struct RunPlanner {
         let contextString = context.joined(separator: "\n")
 
         let policy = ParallelPolicy(config: config)
+        let excluded = config.excludeTargets.map(Glob.init)
         var planned: [PlannedTarget] = []
         for target in graph.testTargets where !(skipUI && target.kind == .uiTests) {
+            if Self.isExcluded(target, by: excluded) { continue }
             // Per target, so marking one target serial doesn't invalidate the rest.
             let key = hasher.key(target.id, context: contextString + "\nparallel \(policy.isParallel(target))")
             let hit = ignoreCache ? nil : try cache.get(key)
             planned.append(PlannedTarget(target: target, key: key, hit: hit))
         }
         return RunPlan(targets: planned, destination: destination, xcodeBuild: xcodeBuild, unownedFiles: unowned.files)
+    }
+
+    /// `excludeTargets` patterns match a target's name or its `container:name`, like `serialTargets`.
+    static func isExcluded(_ target: Target, by patterns: [Glob]) -> Bool {
+        patterns.contains { $0.matches(target.id.name) || $0.matches(target.id.description) }
     }
 
     /// Resolved remote package versions of the generated workspace (what actually

@@ -16,6 +16,7 @@ import Yams
 /// parallelTesting: false             # run tests on simulator clones (off, as in Xcode's default)
 /// serialTargets: [Packages/UI:UITests] # keep these serial when parallelTesting is on
 /// parallelWorkers: 4                 # simulator clones to use (default: Xcode decides)
+/// excludeTargets: [Tools/Lint:LintTests] # never run these, e.g. macOS-only tool packages
 /// xcodebuildArguments: [-skipMacroValidation]
 /// hash:                              # extra inputs for every test target's cache key
 ///   files: [.env.test]
@@ -68,6 +69,7 @@ public struct Config: Sendable, Equatable {
     public var parallelTesting: Bool
     public var serialTargets: [String]
     public var parallelWorkers: Int?
+    public var excludeTargets: [String]
     public var xcodebuildArguments: [String]
     public var hash: HashInputs
 
@@ -84,6 +86,7 @@ public struct Config: Sendable, Equatable {
         parallelTesting: Bool = false,
         serialTargets: [String] = [],
         parallelWorkers: Int? = nil,
+        excludeTargets: [String] = [],
         xcodebuildArguments: [String] = [],
         hash: HashInputs = HashInputs()
     ) {
@@ -97,6 +100,7 @@ public struct Config: Sendable, Equatable {
         self.parallelTesting = parallelTesting
         self.serialTargets = serialTargets
         self.parallelWorkers = parallelWorkers
+        self.excludeTargets = excludeTargets
         self.xcodebuildArguments = xcodebuildArguments
         self.hash = hash
     }
@@ -119,6 +123,7 @@ public struct Config: Sendable, Equatable {
             var parallelTesting: Bool?
             var serialTargets: [String]?
             var parallelWorkers: Int?
+            var excludeTargets: [String]?
             var xcodebuildArguments: [String]?
             var hash: HashInputs?
         }
@@ -135,6 +140,7 @@ public struct Config: Sendable, Equatable {
             parallelTesting: raw.parallelTesting ?? false,
             serialTargets: raw.serialTargets ?? [],
             parallelWorkers: raw.parallelWorkers,
+            excludeTargets: raw.excludeTargets ?? [],
             xcodebuildArguments: raw.xcodebuildArguments ?? [],
             hash: raw.hash ?? HashInputs()
         )

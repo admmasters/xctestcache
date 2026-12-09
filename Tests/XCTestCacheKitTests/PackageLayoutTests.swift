@@ -84,4 +84,20 @@ import Testing
         let packages = try SwiftPackageLoader.load(roots: [root.appendingPathComponent("Feature")])
         #expect(Set(packages.map(\.directory.lastPathComponent)) == ["Core", "Feature"])
     }
+
+    @Test func parsesExcludeTargets() throws {
+        let config = try Config.parse("excludeTargets: [Tools/Lint:*, LegacyTests]")
+        #expect(config.excludeTargets == ["Tools/Lint:*", "LegacyTests"])
+    }
+
+    @Test func excludeMatchesByNameOrByContainerAndName() {
+        let lint = Target(id: TargetID(container: "Tools/Lint", name: "LintTests"), kind: .packageTests,
+                          buildable: Buildable(blueprintID: "LintTests", buildableName: "LintTests", containerName: "Lint"))
+        let core = Target(id: TargetID(container: "Packages/Core", name: "CoreTests"), kind: .packageTests,
+                          buildable: Buildable(blueprintID: "CoreTests", buildableName: "CoreTests", containerName: "Core"))
+        let byContainer = [Glob("Tools/Lint:*")]
+        #expect(RunPlanner.isExcluded(lint, by: byContainer))
+        #expect(!RunPlanner.isExcluded(core, by: byContainer))
+        #expect(RunPlanner.isExcluded(core, by: [Glob("CoreTests")]))
+    }
 }
