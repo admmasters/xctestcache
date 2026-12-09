@@ -47,6 +47,8 @@ public struct RunPlanner {
             "toolchains \(ProcessInfo.processInfo.environment["TOOLCHAINS"] ?? "-")",
             "destination \(destination.hashInput)",
             "iterations \(config.testIterations)",
+            // Part of the key: it changes what a pass on retry means.
+            "retry \(config.testIterations > 1 ? Self.retryRelaunchArguments.joined(separator: " ") : "-")",
             "args \(config.xcodebuildArguments.joined(separator: " "))",
             "unowned \(unowned.digest)",
         ]
@@ -70,6 +72,11 @@ public struct RunPlanner {
         }
         return RunPlan(targets: planned, destination: destination, xcodeBuild: xcodeBuild, unownedFiles: unowned.files)
     }
+
+    /// Retry each failed test in a fresh process. In the same process, swift-snapshot-testing
+    /// numbers a repeated assertion `name.2`, finds no reference, records one, and the retry
+    /// "passes" without comparing anything.
+    static let retryRelaunchArguments = ["-test-repetition-relaunch-enabled", "YES"]
 
     /// `excludeTargets` patterns match a target's name or its `container:name`, like `serialTargets`.
     static func isExcluded(_ target: Target, by patterns: [Glob]) -> Bool {
@@ -166,6 +173,7 @@ public struct TestRunner {
             ]
             if config.testIterations > 1 {
                 args += ["-retry-tests-on-failure", "-test-iterations", String(config.testIterations)]
+                args += RunPlanner.retryRelaunchArguments
             }
             args += policy.xcodebuildArguments
             if !verbose { args.append("-quiet") }
