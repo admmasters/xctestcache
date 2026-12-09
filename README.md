@@ -260,6 +260,32 @@ hash:
 xcodebuildArguments: [-skipMacroValidation, -skipPackagePluginValidation]
 ```
 
+If your project has no `Debug` configuration, name the one your tests normally use. Otherwise the app
+targets fall back to the project's default configuration while local packages build as `Debug`, into a
+different folder, and the build fails with "unable to resolve module dependency". Pick a configuration
+whose name contains "Debug", so packages build with testability:
+
+```yaml
+xcodebuildArguments: [-configuration, MyApp Debug]
+```
+
+xctestcache always adds `ONLY_ACTIVE_ARCH=YES` and `-collect-test-diagnostics never`. Neither changes a
+test result, so neither is part of the cache key. Your arguments come after them, so a build setting you
+list, such as `ONLY_ACTIVE_ARCH=NO`, takes precedence.
+
+### Leave out test targets
+
+Some test targets can't run on the simulator, for example a macOS-only tool package in the repo, or a test
+target that no longer compiles. One failing build stops the whole batch, so leave them out:
+
+```yaml
+excludeTargets:
+  - Tools/Lint:*        # container:name, globs work
+  - LegacyTests         # or just the name
+```
+
+Excluded targets are never run or cached, and they aren't part of any cache key.
+
 ---
 
 ## Use it in CI
@@ -339,6 +365,7 @@ Every field is optional, except that `run` needs a `destination` from the config
 | `parallelTesting` | `false` | Run tests on simulator clones |
 | `serialTargets` | `[]` | Targets kept serial when `parallelTesting` is on (name, `container:name` or glob) |
 | `parallelWorkers` | Xcode decides | Number of simulator clones |
+| `excludeTargets` | `[]` | Test targets never run (name, `container:name` or glob) |
 | `xcodebuildArguments` | `[]` | Extra arguments for `xcodebuild test` |
 | `hash.files` | `[]` | Extra files included in every cache key |
 | `hash.env` | `[]` | Environment variables included in every cache key |
@@ -385,6 +412,16 @@ Those tests can't run on simulator clones. Add them to `serialTargets`, or set
 There's more than one project or workspace at the repo root. Name one in the config
 ([see above](#several-projects-or-workspaces-at-the-root)).
 
+**Every target fails with "no result", but only one has a build error.**
+All selected targets build in one `xcodebuild` run, so one target that doesn't compile stops them all.
+Run with `-v` to find it, then fix it or add it to `excludeTargets`.
+
+**A run takes 10 minutes longer than its tests.**
+Check the gaps between test bundles in the result bundle. With an app-hosted test bundle, `xcodebuild`
+can wait about 600 seconds when it boots the simulator itself. xctestcache boots the destination first
+and leaves it booted to avoid this. A test that crashes can also leave the runner hanging until a timeout;
+the crash shows as "Test crashed with signal" in the result bundle.
+
 **It runs two `xcodebuild` passes ("Batch 1/2").**
 Two test targets have the same name, for example a package's `UITests` and your app's `UITests`.
 Xcode can't build both in one go, so they run separately. That's expected.
@@ -414,6 +451,11 @@ No, only test results. Building is still done by Xcode, using its normal increme
 - A target that links another target's framework *without* listing it as a dependency won't be seen as
   depending on it.
 - Results are cached per test target, not per individual test.
+
+**Project layouts it handles:** local packages added as package references, as folder references, or
+just by living inside an Xcode 16+ synchronized folder; a package whose only target of a type keeps its
+sources directly in `Sources/` or `Tests/`; and a dependency path that points nowhere, which SwiftPM
+tolerates when another package reaches the same package by a valid path.
 
 ---
 
