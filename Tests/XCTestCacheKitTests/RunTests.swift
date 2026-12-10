@@ -39,6 +39,15 @@ import Testing
         let ui = try bundle("AppUITests")
         #expect(ui.passed && ui.flakyTests.isEmpty && ui.testCount == 1)
     }
+
+    /// `-only-testing` takes `<Bundle>/<nodeIdentifier>`: `Class/method()` for XCTest, the
+    /// function (with any suites) for Swift Testing.
+    @Test func identifiersAreOnlyTestingArguments() throws {
+        let app = try bundle("AppTests")
+        #expect(app.failedTestIdentifiers == ["AppTests/AppTests/testBroken()"])
+        #expect(Set(app.passedTestIdentifiers) == ["AppTests/AppTests/testExample()", "AppTests/AppTests/testFlaky()"])
+        #expect(Set(try bundle("FeatureTests").passedTestIdentifiers) == ["FeatureTests/flaky()", "FeatureTests/greeting()"])
+    }
 }
 
 @Suite struct DestinationTests {

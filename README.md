@@ -243,6 +243,12 @@ Change the number of attempts, or turn retries off:
 testIterations: 1   # 1 = no retry, 2 = one retry (default)
 ```
 
+A retry reruns only the tests that failed, with `xcodebuild test-without-building -only-testing:…`,
+so each attempt gets a new test process. xctestcache doesn't use xcodebuild's own
+`-retry-tests-on-failure`: Swift Testing repeats the whole run inside one process, passing tests
+too, and snapshot libraries that number assertions per process (swift-snapshot-testing) then
+look for `name.2.png` and write one next to every snapshot in the target.
+
 ### Things outside your code that affect tests
 
 If your tests read a file or an environment variable that isn't part of any target, add it to every

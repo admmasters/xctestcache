@@ -48,7 +48,7 @@ public struct RunPlanner {
             "destination \(destination.hashInput)",
             "iterations \(config.testIterations)",
             // Part of the key: it changes what a pass on retry means.
-            "retry \(config.testIterations > 1 ? Self.retryRelaunchArguments.joined(separator: " ") : "-")",
+            "retry \(config.testIterations > 1 ? Self.retryStrategy : "-")",
             "args \(config.xcodebuildArguments.joined(separator: " "))",
             "unowned \(unowned.digest)",
         ]
@@ -73,10 +73,9 @@ public struct RunPlanner {
         return RunPlan(targets: planned, destination: destination, xcodeBuild: xcodeBuild, unownedFiles: unowned.files)
     }
 
-    /// Retry each failed test in a fresh process. In the same process, swift-snapshot-testing
-    /// numbers a repeated assertion `name.2`, finds no reference, records one, and the retry
-    /// "passes" without comparing anything.
-    static let retryRelaunchArguments = ["-test-repetition-relaunch-enabled", "YES"]
+    /// How failed tests are retried, for the cache key: only the failed tests, each attempt in a
+    /// new `xcodebuild` process (see `Retry`).
+    static let retryStrategy = "only-failed new-process"
 
     /// `excludeTargets` patterns match a target's name or its `container:name`, like `serialTargets`.
     static func isExcluded(_ target: Target, by patterns: [Glob]) -> Bool {
@@ -181,30 +180,26 @@ public struct TestRunner {
             try workspace.writeScheme(batch, parallelizable: policy.isParallel)
             let resultBundle = outDir.appendingPathComponent("batch-\(index + 1).xcresult")
             bundles.append(resultBundle)
+            runXcodebuild("test", resultBundle: resultBundle, plan: plan, policy: policy, log: log)
+            var results = (try? ResultBundle.read(resultBundle)) ?? []
 
-            var args = ["xcodebuild", "test", "-workspace", workspace.url.path,
-                "-scheme", GeneratedWorkspace.schemeName,
-                "-destination", plan.destination.xcodebuildArgument,
-                "-resultBundlePath", resultBundle.path,
-            ]
+            // Retries rerun only the failed tests, each attempt in a new process (see Retry).
             if config.testIterations > 1 {
-                args += ["-retry-tests-on-failure", "-test-iterations", String(config.testIterations)]
-                args += RunPlanner.retryRelaunchArguments
+                for attempt in 2...config.testIterations {
+                    let onlyTesting = Retry.onlyTestingArguments(results)
+                    if onlyTesting.isEmpty { break }
+                    log("Retrying \(onlyTesting.count) failed test(s), attempt \(attempt) of \(config.testIterations)…")
+                    let retryBundle = outDir.appendingPathComponent("batch-\(index + 1)-retry-\(attempt).xcresult")
+                    bundles.append(retryBundle)
+                    runXcodebuild("test-without-building", resultBundle: retryBundle, plan: plan, policy: policy,
+                                  extra: onlyTesting, log: log)
+                    let retried = (try? ResultBundle.read(retryBundle)) ?? []
+                    results = results.map { result in
+                        Retry.merge(result, retry: retried.first { $0.name == result.name })
+                    }
+                }
             }
-            args += policy.xcodebuildArguments
-            if !verbose { args.append("-quiet") }
-            // Tests run on one architecture. Local packages in the generated workspace
-            // only build the active one, so a project target that builds every
-            // architecture can't import them. Before user arguments, so they can override.
-            args.append("ONLY_ACTIVE_ARCH=YES")
-            // Diagnostics don't change results, and after a failure collecting them from the
-            // simulator can hang until xcodebuild's 600s timeout.
-            args += ["-collect-test-diagnostics", "never"]
-            args += config.xcodebuildArguments
-            log("$ " + args.map { $0.contains(" ") ? "'\($0)'" : $0 }.joined(separator: " "))
-            _ = Self.runInheritingOutput(args, in: repoRoot)
 
-            let results = (try? ResultBundle.read(resultBundle)) ?? []
             for target in batch {
                 guard let planned = byID[target.id] else { continue }
                 // Names are unique within a batch (see Batches.split).
@@ -229,6 +224,31 @@ public struct TestRunner {
         }
         outcomes.sort { $0.0.target.id < $1.0.target.id }
         return RunReport(outcomes: outcomes, resultBundles: bundles)
+    }
+
+    /// Runs `xcodebuild <action>` for the current scheme, writing `resultBundle`.
+    func runXcodebuild(
+        _ action: String, resultBundle: URL, plan: RunPlan, policy: ParallelPolicy,
+        extra: [String] = [], log: (String) -> Void
+    ) {
+        var args = ["xcodebuild", action, "-workspace", workspace.url.path,
+            "-scheme", GeneratedWorkspace.schemeName,
+            "-destination", plan.destination.xcodebuildArgument,
+            "-resultBundlePath", resultBundle.path,
+        ]
+        args += policy.xcodebuildArguments
+        if !verbose { args.append("-quiet") }
+        // Tests run on one architecture. Local packages in the generated workspace
+        // only build the active one, so a project target that builds every
+        // architecture can't import them. Before user arguments, so they can override.
+        args.append("ONLY_ACTIVE_ARCH=YES")
+        // Diagnostics don't change results, and after a failure collecting them from the
+        // simulator can hang until xcodebuild's 600s timeout.
+        args += ["-collect-test-diagnostics", "never"]
+        args += config.xcodebuildArguments
+        // `extra` (a possibly long -only-testing list) is left out of the log; callers log a count.
+        log("$ " + args.map { $0.contains(" ") ? "'\($0)'" : $0 }.joined(separator: " "))
+        _ = Self.runInheritingOutput(args + extra, in: repoRoot)
     }
 
     static func commit(_ root: URL) -> (sha: String, dirty: Bool) {

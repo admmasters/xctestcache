@@ -11,6 +11,10 @@ public struct BundleResult: Sendable, Equatable {
     /// Tests that passed only after a failed earlier attempt.
     public let flakyTests: [String]
     public let failedTests: [String]
+    /// `-only-testing` identifiers (`<Bundle>/<nodeIdentifier>`), in the same order as `failedTests`.
+    public let failedTestIdentifiers: [String]
+    /// `-only-testing` identifiers of the tests that passed.
+    public let passedTestIdentifiers: [String]
 }
 
 public enum ResultBundle {
@@ -40,31 +44,38 @@ public enum ResultBundle {
     }
 
     private static func bundle(_ node: [String: Any]) -> BundleResult {
+        let name = node["name"] as? String ?? "?"
         var count = 0
         var duration = 0.0
         var flaky: [String] = []
         var failed: [String] = []
+        var failedIDs: [String] = []
+        var passedIDs: [String] = []
 
         func visit(_ n: [String: Any], path: [String]) {
             let type = n["nodeType"] as? String ?? ""
-            let name = n["name"] as? String ?? "?"
+            let testName = n["name"] as? String ?? "?"
             if type == "Test Case" {
                 count += 1
                 duration += n["durationInSeconds"] as? Double ?? 0
-                let id = (path + [name]).joined(separator: "/")
+                let id = (path + [testName]).joined(separator: "/")
+                let identifier = name + "/" + (n["nodeIdentifier"] as? String ?? id)
                 let result = n["result"] as? String ?? ""
                 let repetitions = (n["children"] as? [[String: Any]] ?? []).filter { $0["nodeType"] as? String == "Repetition" }
                 if result == "Failed" {
                     failed.append(id)
-                } else if repetitions.contains(where: { $0["result"] as? String == "Failed" }) {
-                    flaky.append(id)
+                    failedIDs.append(identifier)
+                } else {
+                    passedIDs.append(identifier)
+                    if repetitions.contains(where: { $0["result"] as? String == "Failed" }) {
+                        flaky.append(id)
+                    }
                 }
                 return
             }
-            let next = type == "Test Suite" ? path + [name] : path
+            let next = type == "Test Suite" ? path + [testName] : path
             for child in n["children"] as? [[String: Any]] ?? [] { visit(child, path: next) }
         }
-        let name = node["name"] as? String ?? "?"
         for child in node["children"] as? [[String: Any]] ?? [] { visit(child, path: []) }
 
         // test://com.apple.xcode/<container>/<bundle>
@@ -82,7 +93,9 @@ public enum ResultBundle {
             testCount: count,
             durationSeconds: duration,
             flakyTests: flaky,
-            failedTests: failed
+            failedTests: failed,
+            failedTestIdentifiers: failedIDs,
+            passedTestIdentifiers: passedIDs
         )
     }
 }
