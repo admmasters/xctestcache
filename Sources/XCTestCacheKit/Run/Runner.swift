@@ -1,10 +1,17 @@
 import Foundation
 
-/// A test target with its cache key and, if it already passed under that key, the entry.
+/// A test target (or one group of a split target) with its cache key and, if it already passed
+/// under that key, the entry.
 public struct PlannedTarget: Sendable {
     public let target: Target
     public let key: String
     public let hit: CacheEntry?
+    /// Set when the target is split (`uiTestGroups`): the part of it this entry stands for.
+    public var group: TestGroup? = nil
+
+    public var label: String {
+        group.map { "\(target.id) [\($0.name)]" } ?? target.id.description
+    }
 }
 
 public struct RunPlan: Sendable {
@@ -13,6 +20,8 @@ public struct RunPlan: Sendable {
     public let xcodeBuild: String
     /// Changed-or-not, these files are in every key because no target owns them.
     public let unownedFiles: [String]
+    /// Every group of each split target, cached or not.
+    public var groups: [TargetID: [TestGroup]] = [:]
 
     public var toRun: [PlannedTarget] { targets.filter { $0.hit == nil } }
     public var cached: [PlannedTarget] { targets.filter { $0.hit != nil } }
@@ -63,14 +72,38 @@ public struct RunPlanner {
         let policy = ParallelPolicy(config: config)
         let excluded = config.excludeTargets.map(Glob.init)
         var planned: [PlannedTarget] = []
+        var groupsByTarget: [TargetID: [TestGroup]] = [:]
         for target in graph.testTargets where !(skipUI && target.kind == .uiTests) {
             if Self.isExcluded(target, by: excluded) { continue }
             // Per target, so marking one target serial doesn't invalidate the rest.
-            let key = hasher.key(target.id, context: contextString + "\nparallel \(policy.isParallel(target))")
-            let hit = ignoreCache ? nil : try cache.get(key)
-            planned.append(PlannedTarget(target: target, key: key, hit: hit))
+            let targetContext = contextString + "\nparallel \(policy.isParallel(target))"
+            let groups = splitGroups(for: target, repoFiles: repoFiles, hasher: hasher)
+            if groups.isEmpty {
+                let key = hasher.key(target.id, context: targetContext)
+                planned.append(PlannedTarget(target: target, key: key, hit: ignoreCache ? nil : try cache.get(key)))
+                continue
+            }
+            groupsByTarget[target.id] = groups
+            let claimed = Set(groups.flatMap(\.files))
+            for group in groups {
+                let key = hasher.key(target.id, group: group, claimed: claimed, context: targetContext)
+                planned.append(PlannedTarget(
+                    target: target, key: key, hit: ignoreCache ? nil : try cache.get(key), group: group
+                ))
+            }
         }
-        return RunPlan(targets: planned, destination: destination, xcodeBuild: xcodeBuild, unownedFiles: unowned.files)
+        var plan = RunPlan(targets: planned, destination: destination, xcodeBuild: xcodeBuild, unownedFiles: unowned.files)
+        plan.groups = groupsByTarget
+        return plan
+    }
+
+    /// The groups `uiTestGroups` splits `target` into, or none.
+    func splitGroups(for target: Target, repoFiles: [String], hasher: TargetHasher) -> [TestGroup] {
+        guard let split = config.uiTestGroups.first(where: { Self.matches(target, [Glob($0.target)]) }) else { return [] }
+        return TestGroups.load(
+            target: target, planGlobs: split.plans.map(Glob.init), repoFiles: repoFiles,
+            targetFiles: hasher.ownedFiles(target.id), paths: paths
+        )
     }
 
     /// How failed tests are retried, for the cache key: only the failed tests, each attempt in a
@@ -79,6 +112,11 @@ public struct RunPlanner {
 
     /// `excludeTargets` patterns match a target's name or its `container:name`, like `serialTargets`.
     static func isExcluded(_ target: Target, by patterns: [Glob]) -> Bool {
+        matches(target, patterns)
+    }
+
+    /// Whether a target pattern (name or `container:name`) matches `target`.
+    static func matches(_ target: Target, _ patterns: [Glob]) -> Bool {
         patterns.contains { $0.matches(target.id.name) || $0.matches(target.id.description) }
     }
 
@@ -149,15 +187,18 @@ public struct TestRunner {
 
     public func run(_ plan: RunPlan, log: (String) -> Void) throws -> RunReport {
         var outcomes: [(PlannedTarget, TargetOutcome)] = plan.cached.map { ($0, .cached($0.hit!)) }
-        let byID = Dictionary(uniqueKeysWithValues: plan.toRun.map { ($0.target.id, $0) })
-        let policy = ParallelPolicy(config: config)
-        let batches = Batches.split(plan.toRun.map(\.target))
+        let whole = plan.toRun.filter { $0.group == nil }
+        let byID = Dictionary(uniqueKeysWithValues: whole.map { ($0.target.id, $0) })
+        // A split target's groups run together, in their own batch, filtered to those groups.
+        let grouped = Dictionary(grouping: plan.toRun.filter { $0.group != nil }, by: \.target.id)
+        let batches = Batches.split(whole.map(\.target))
+        let batchCount = batches.count + grouped.count
         let outDir = FileManager.default.temporaryDirectory.appendingPathComponent("xctestcache-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
         let commit = Self.commit(repoRoot)
         var bundles: [URL] = []
 
-        if !batches.isEmpty {
+        if batchCount > 0 {
             // When xcodebuild boots the simulator itself, an app-hosted test bundle can wait
             // ~600s before or after running (one target on a large app: 677s vs 157s).
             // Booting it first, and leaving it booted, avoids that.
@@ -167,20 +208,74 @@ public struct TestRunner {
         let derivedData = DerivedData.locate(
             workspace: workspace.url, xcodebuildArguments: config.xcodebuildArguments, repoRoot: repoRoot
         )
+        let batch = Batch(runner: self, plan: plan, derivedData: derivedData, outDir: outDir)
 
-        for (index, batch) in batches.enumerated() {
-            if batches.count > 1 {
-                log("Batch \(index + 1)/\(batches.count): \(batch.map(\.id.description).joined(separator: ", "))")
+        func store(_ planned: PlannedTarget, _ result: BundleResult?) throws {
+            guard let result else { return outcomes.append((planned, .noResult)) }
+            guard result.passed else { return outcomes.append((planned, .failed(result))) }
+            outcomes.append((planned, .passed(result)))
+            if record {
+                try cache.put(CacheEntry(
+                    key: planned.key, target: planned.target.id, flakyTests: result.flakyTests,
+                    testCount: result.testCount, durationSeconds: result.durationSeconds,
+                    xcodeBuild: plan.xcodeBuild, destination: plan.destination.description,
+                    commit: commit.sha, dirty: commit.dirty, recordedAt: Date()
+                ))
             }
+        }
+
+        for (index, targets) in batches.enumerated() {
+            if batchCount > 1 {
+                log("Batch \(index + 1)/\(batchCount): \(targets.map(\.id.description).joined(separator: ", "))")
+            }
+            let results = try batch.run(targets, number: index + 1, bundles: &bundles, log: log)
+            for target in targets {
+                guard let planned = byID[target.id] else { continue }
+                // Names are unique within a batch (see Batches.split).
+                try store(planned, results.first { $0.name == target.id.name })
+            }
+        }
+        for (offset, (id, running)) in grouped.sorted(by: { $0.key < $1.key }).enumerated() {
+            let target = running[0].target
+            let groups = running.compactMap(\.group)
+            let number = batches.count + offset + 1
+            if batchCount > 1 {
+                log("Batch \(number)/\(batchCount): \(id) [\(groups.map(\.name).joined(separator: ", "))]")
+            }
+            let filter = TestGroups.filterArguments(bundle: id.name, running: groups, all: plan.groups[id] ?? groups)
+            let results = try batch.run([target], number: number, filter: filter, bundles: &bundles, log: log)
+            let result = results.first { $0.name == id.name }
+            for planned in running {
+                try store(planned, result.flatMap { TestGroups.slice($0, for: planned.group!) })
+            }
+        }
+        outcomes.sort { ($0.0.target.id, $0.0.label) < ($1.0.target.id, $1.0.label) }
+        return RunReport(outcomes: outcomes, resultBundles: bundles)
+    }
+
+    /// One `xcodebuild test` run and its retries.
+    struct Batch {
+        let runner: TestRunner
+        let plan: RunPlan
+        let derivedData: URL?
+        let outDir: URL
+
+        /// Runs `targets` (with `filter`, if any), retries failed tests, and returns the results.
+        func run(
+            _ targets: [Target], number: Int, filter: [String] = [], bundles: inout [URL], log: (String) -> Void
+        ) throws -> [BundleResult] {
+            let config = runner.config
+            let policy = ParallelPolicy(config: config)
             if let derivedData {
-                let stale = StaleResources.bundles(for: batch.map(\.id.name), derivedData: derivedData)
+                let stale = StaleResources.bundles(for: targets.map(\.id.name), derivedData: derivedData)
                 for bundle in stale { try? FileManager.default.removeItem(at: bundle) }
-                if verbose, !stale.isEmpty { log("Removed \(stale.count) embedded resource bundles so Xcode copies them again") }
+                if runner.verbose, !stale.isEmpty { log("Removed \(stale.count) embedded resource bundles so Xcode copies them again") }
             }
-            try workspace.writeScheme(batch, parallelizable: policy.isParallel)
-            let resultBundle = outDir.appendingPathComponent("batch-\(index + 1).xcresult")
+            try runner.workspace.writeScheme(targets, parallelizable: policy.isParallel)
+            let resultBundle = outDir.appendingPathComponent("batch-\(number).xcresult")
             bundles.append(resultBundle)
-            runXcodebuild("test", resultBundle: resultBundle, plan: plan, policy: policy, log: log)
+            if !filter.isEmpty { log("Running \(filter.count) test filter(s) for the groups that changed") }
+            runner.runXcodebuild("test", resultBundle: resultBundle, plan: plan, policy: policy, extra: filter, log: log)
             var results = (try? ResultBundle.read(resultBundle)) ?? []
 
             // Retries rerun only the failed tests, each attempt in a new process (see Retry).
@@ -189,41 +284,18 @@ public struct TestRunner {
                     let onlyTesting = Retry.onlyTestingArguments(results)
                     if onlyTesting.isEmpty { break }
                     log("Retrying \(onlyTesting.count) failed test(s), attempt \(attempt) of \(config.testIterations)…")
-                    let retryBundle = outDir.appendingPathComponent("batch-\(index + 1)-retry-\(attempt).xcresult")
+                    let retryBundle = outDir.appendingPathComponent("batch-\(number)-retry-\(attempt).xcresult")
                     bundles.append(retryBundle)
-                    runXcodebuild("test-without-building", resultBundle: retryBundle, plan: plan, policy: policy,
-                                  extra: onlyTesting, log: log)
+                    runner.runXcodebuild("test-without-building", resultBundle: retryBundle, plan: plan, policy: policy,
+                                         extra: onlyTesting, log: log)
                     let retried = (try? ResultBundle.read(retryBundle)) ?? []
                     results = results.map { result in
                         Retry.merge(result, retry: retried.first { $0.name == result.name })
                     }
                 }
             }
-
-            for target in batch {
-                guard let planned = byID[target.id] else { continue }
-                // Names are unique within a batch (see Batches.split).
-                guard let result = results.first(where: { $0.name == target.id.name }) else {
-                    outcomes.append((planned, .noResult))
-                    continue
-                }
-                if result.passed {
-                    outcomes.append((planned, .passed(result)))
-                    if record {
-                        try cache.put(CacheEntry(
-                            key: planned.key, target: target.id, flakyTests: result.flakyTests,
-                            testCount: result.testCount, durationSeconds: result.durationSeconds,
-                            xcodeBuild: plan.xcodeBuild, destination: plan.destination.description,
-                            commit: commit.sha, dirty: commit.dirty, recordedAt: Date()
-                        ))
-                    }
-                } else {
-                    outcomes.append((planned, .failed(result)))
-                }
-            }
+            return results
         }
-        outcomes.sort { $0.0.target.id < $1.0.target.id }
-        return RunReport(outcomes: outcomes, resultBundles: bundles)
     }
 
     /// Runs `xcodebuild <action>` for the current scheme, writing `resultBundle`.

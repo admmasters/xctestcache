@@ -13,7 +13,7 @@ public enum RunReportText {
             for p in plan.cached {
                 let hit = p.hit!
                 let commit = String(hit.commit.prefix(8)) + (hit.dirty ? "+dirty" : "")
-                out.append("  ✓ \(p.target.id)  — passed \(relative(hit.recordedAt)) at \(commit)\(verbose ? "  [\(p.key.prefix(12))]" : "")")
+                out.append("  ✓ \(p.label)  — passed \(relative(hit.recordedAt)) at \(commit)\(verbose ? "  [\(p.key.prefix(12))]" : "")")
             }
             out.append("")
         }
@@ -22,7 +22,11 @@ public enum RunReportText {
         } else {
             out.append("To run (\(plan.toRun.count)):")
             for p in plan.toRun {
-                out.append("  ▶ \(p.target.id)\(verbose ? "  [\(p.key.prefix(12))]" : "")")
+                out.append("  ▶ \(p.label)\(verbose ? "  [\(p.key.prefix(12))]" : "")")
+                if verbose, let group = p.group {
+                    let what = group.isRemainder ? "\(group.selections.count) selections left out" : "\(group.selections.count) selections"
+                    out.append("      \(what), \(group.files.count) files of its own")
+                }
             }
         }
         return out.joined(separator: "\n")
@@ -35,19 +39,20 @@ public enum RunReportText {
             switch outcome {
             case .cached:
                 cached += 1
-                out.append("  ✓ \(planned.target.id)  (cached)")
+                out.append("  ✓ \(planned.label)  (cached)")
             case let .passed(r):
                 ran += 1
-                out.append("  ✓ \(planned.target.id)  \(r.testCount) tests")
+                let skipped = r.skippedTestIdentifiers.isEmpty ? "" : ", \(r.skippedTestIdentifiers.count) skipped"
+                out.append("  ✓ \(planned.label)  \(r.testCount) tests\(skipped)")
                 for t in r.flakyTests { out.append("      flaky: \(t) passed on retry") }
             case let .failed(r):
                 ran += 1; failed += 1
-                out.append("  ✗ \(planned.target.id)  \(r.failedTests.count) failed")
+                out.append("  ✗ \(planned.label)  \(r.failedTests.count) failed")
                 for t in r.failedTests.prefix(10) { out.append("      \(t)") }
                 for t in r.flakyTests { out.append("      flaky: \(t) passed on retry") }
             case .noResult:
                 ran += 1; failed += 1
-                out.append("  ✗ \(planned.target.id)  no result (build failure, or no tests)")
+                out.append("  ✗ \(planned.label)  no result (build failure, or no tests)")
             }
         }
         out.append("")

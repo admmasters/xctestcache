@@ -21,8 +21,25 @@ import Yams
 /// hash:                              # extra inputs for every test target's cache key
 ///   files: [.env.test]
 ///   env: [API_STAGE]
+/// uiTestGroups:                      # cache a big test target in parts, one per test plan
+///   - target: AppUITests
+///     plans: ["Packages/**/*UITests.xctestplan"]
 /// ```
 public struct Config: Sendable, Equatable {
+    /// Splits one test target into groups, one per test plan that selects some of its tests,
+    /// plus one for the tests no plan selects. Each group is cached on its own.
+    public struct TestGroupSplit: Sendable, Equatable, Decodable {
+        /// Test target name, or `container:name`, as in `serialTargets`.
+        public var target: String
+        /// Globs for `.xctestplan` files. Plans that don't use `selectedTests` for the target are skipped.
+        public var plans: [String]
+
+        public init(target: String, plans: [String]) {
+            self.target = target
+            self.plans = plans
+        }
+    }
+
     public struct Prepare: Sendable, Equatable, Decodable {
         public var command: String?
         public var inputs: [String]
@@ -72,6 +89,7 @@ public struct Config: Sendable, Equatable {
     public var excludeTargets: [String]
     public var xcodebuildArguments: [String]
     public var hash: HashInputs
+    public var uiTestGroups: [TestGroupSplit]
 
     public static let fileName = ".xctestcache.yml"
 
@@ -88,7 +106,8 @@ public struct Config: Sendable, Equatable {
         parallelWorkers: Int? = nil,
         excludeTargets: [String] = [],
         xcodebuildArguments: [String] = [],
-        hash: HashInputs = HashInputs()
+        hash: HashInputs = HashInputs(),
+        uiTestGroups: [TestGroupSplit] = []
     ) {
         self.workspace = workspace
         self.project = project
@@ -103,6 +122,7 @@ public struct Config: Sendable, Equatable {
         self.excludeTargets = excludeTargets
         self.xcodebuildArguments = xcodebuildArguments
         self.hash = hash
+        self.uiTestGroups = uiTestGroups
     }
 
     public static func load(repoRoot: URL) throws -> Config {
@@ -126,6 +146,7 @@ public struct Config: Sendable, Equatable {
             var excludeTargets: [String]?
             var xcodebuildArguments: [String]?
             var hash: HashInputs?
+            var uiTestGroups: [TestGroupSplit]?
         }
         guard !yaml.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return Config() }
         let raw = try YAMLDecoder().decode(Raw.self, from: yaml)
@@ -142,7 +163,8 @@ public struct Config: Sendable, Equatable {
             parallelWorkers: raw.parallelWorkers,
             excludeTargets: raw.excludeTargets ?? [],
             xcodebuildArguments: raw.xcodebuildArguments ?? [],
-            hash: raw.hash ?? HashInputs()
+            hash: raw.hash ?? HashInputs(),
+            uiTestGroups: raw.uiTestGroups ?? []
         )
     }
 }

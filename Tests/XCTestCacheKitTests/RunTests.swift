@@ -35,6 +35,29 @@ import Testing
         #expect(feature.failedTests.isEmpty)
     }
 
+    /// Skipped tests didn't run, so they're listed apart and not counted; they don't fail the bundle,
+    /// even one where every test skipped (xcresulttool reports that bundle as "Skipped").
+    @Test func skippedTestsAreListedApartAndDoNotFail() throws {
+        func testCase(_ name: String, _ result: String) -> String {
+            #"{"name":"\#(name)","nodeIdentifier":"UITests/\#(name)","nodeType":"Test Case","result":"\#(result)"}"#
+        }
+        func bundle(_ name: String, _ result: String, _ cases: [String]) -> String {
+            #"{"name":"\#(name)","nodeType":"UI test bundle","result":"\#(result)","nodeIdentifierURL":"test://com.apple.xcode/App/\#(name)","#
+                + #""children":[{"name":"UITests","nodeType":"Test Suite","children":[\#(cases.joined(separator: ","))]}]}"#
+        }
+        let json = #"{"testNodes":[{"nodeType":"Test Plan","children":["#
+            + bundle("SomeRan", "Passed", [testCase("testA()", "Passed"), testCase("testB()", "Skipped")]) + ","
+            + bundle("NoneRan", "Skipped", [testCase("testC()", "Skipped")])
+            + "]}]}"
+        let bundles = try ResultBundle.parse(Data(json.utf8))
+        let someRan = try #require(bundles.first { $0.name == "SomeRan" })
+        #expect(someRan.passed && someRan.testCount == 1)
+        #expect(someRan.passedTestIdentifiers == ["SomeRan/UITests/testA()"])
+        #expect(someRan.skippedTestIdentifiers == ["SomeRan/UITests/testB()"])
+        let noneRan = try #require(bundles.first { $0.name == "NoneRan" })
+        #expect(noneRan.passed && noneRan.testCount == 0 && noneRan.skippedTestIdentifiers.count == 1)
+    }
+
     @Test func cleanPassHasNoFlakes() throws {
         let ui = try bundle("AppUITests")
         #expect(ui.passed && ui.flakyTests.isEmpty && ui.testCount == 1)

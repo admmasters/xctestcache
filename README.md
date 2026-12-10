@@ -299,6 +299,52 @@ excludeTargets:
 
 Excluded targets are never run or cached, and they aren't part of any cache key.
 
+### Split a big UI test target
+
+A UI test target usually holds every UI test and depends on the whole app, so any change reruns all of it.
+If your test plans already divide it (one `.xctestplan` per feature, each with `selectedTests`), xctestcache
+can cache each plan's tests on its own:
+
+```yaml
+uiTestGroups:
+  - target: AppUITests                           # name, container:name or glob
+    plans: ["Packages/**/*UITests.xctestplan"]
+```
+
+Each plan that selects tests from the target becomes a group, and the tests no plan selects form one more
+group, `other`. A run then shows `AppUITests [PaymentsUITests]` and so on, and filters `xcodebuild` to the
+groups that need running.
+
+What a group's key covers, and so what reruns it:
+
+| Change | Reruns |
+|---|---|
+| App code, or anything the UI test target depends on | Every group |
+| A file that declares a group's classes | That group |
+| A group's plan | That group, and `other` |
+| Any other file in the UI test target (shared helpers, classes in no plan) | Every group |
+
+This stays correct because every group still depends on the whole app. It saves time when you work on the
+UI tests themselves, and a failing group no longer stops the others being cached. A group's classes are
+found by their `class Name` declarations.
+
+UI tests often need settings the plan gives them. Pass test environment variables with xcodebuild's
+`TEST_RUNNER_` prefix, and add them to the key:
+
+```sh
+TEST_RUNNER_TEST_SUITE=smoke xctestcache run
+```
+
+```yaml
+hash:
+  env: [TEST_RUNNER_TEST_SUITE]
+```
+
+Tests that skip themselves (`XCTSkip`) are reported apart, as in `AppUITests [PaymentsUITests]  3 tests, 40 skipped`,
+and don't fail a group. A group whose tests all skipped passes and is cached. If a variable decides what skips,
+it must be in `hash.env`; otherwise a pass recorded with it set would be reused when the skipped tests should run.
+Every key includes `hash.env`, so adding a variable reruns every target once.
+
 ---
 
 ## Use it in CI
@@ -382,6 +428,7 @@ Every field is optional, except that `run` needs a `destination` from the config
 | `xcodebuildArguments` | `[]` | Extra arguments for `xcodebuild test` |
 | `hash.files` | `[]` | Extra files included in every cache key |
 | `hash.env` | `[]` | Environment variables included in every cache key |
+| `uiTestGroups` | `[]` | Test targets to cache in groups, one per test plan (`target`, `plans` globs) |
 
 Environment variable: `XCTESTCACHE_DIR` moves the cache and generated workspaces from
 `~/Library/Caches/xctestcache` to another directory.

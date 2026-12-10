@@ -11,7 +11,7 @@ import Testing
             containerName: "Feature", name: name, passed: passed, testCount: failed.count + passedTests.count,
             durationSeconds: duration, flakyTests: flaky,
             failedTests: failed.map { "Suite/\($0)" }, failedTestIdentifiers: failed.map { "\(name)/Suite/\($0)" },
-            passedTestIdentifiers: passedTests.map { "\(name)/Suite/\($0)" }
+            passedTestIdentifiers: passedTests.map { "\(name)/Suite/\($0)" }, skippedTestIdentifiers: []
         )
     }
 

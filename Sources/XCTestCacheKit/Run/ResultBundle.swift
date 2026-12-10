@@ -6,6 +6,7 @@ public struct BundleResult: Sendable, Equatable {
     public let containerName: String?
     public let name: String
     public let passed: Bool
+    /// Tests that ran (passed or failed). Skipped tests aren't counted.
     public let testCount: Int
     public let durationSeconds: Double
     /// Tests that passed only after a failed earlier attempt.
@@ -15,6 +16,9 @@ public struct BundleResult: Sendable, Equatable {
     public let failedTestIdentifiers: [String]
     /// `-only-testing` identifiers of the tests that passed.
     public let passedTestIdentifiers: [String]
+    /// `-only-testing` identifiers of the tests that skipped themselves (`XCTSkip`, a disabled trait).
+    /// Not failures, so they don't stop a target passing, but they didn't run either.
+    public let skippedTestIdentifiers: [String]
 }
 
 public enum ResultBundle {
@@ -51,17 +55,22 @@ public enum ResultBundle {
         var failed: [String] = []
         var failedIDs: [String] = []
         var passedIDs: [String] = []
+        var skippedIDs: [String] = []
 
         func visit(_ n: [String: Any], path: [String]) {
             let type = n["nodeType"] as? String ?? ""
             let testName = n["name"] as? String ?? "?"
             if type == "Test Case" {
-                count += 1
                 duration += n["durationInSeconds"] as? Double ?? 0
                 let id = (path + [testName]).joined(separator: "/")
                 let identifier = name + "/" + (n["nodeIdentifier"] as? String ?? id)
                 let result = n["result"] as? String ?? ""
                 let repetitions = (n["children"] as? [[String: Any]] ?? []).filter { $0["nodeType"] as? String == "Repetition" }
+                if result == "Skipped" {
+                    skippedIDs.append(identifier)
+                    return
+                }
+                count += 1
                 if result == "Failed" {
                     failed.append(id)
                     failedIDs.append(identifier)
@@ -85,17 +94,19 @@ public enum ResultBundle {
             if parts.count >= 3 { container = String(parts[parts.count - 2]) }
         }
 
+        // A bundle whose every test skipped itself reports "Skipped": nothing failed, so it passes.
         let result = node["result"] as? String ?? ""
         return BundleResult(
             containerName: container,
             name: name,
-            passed: (result == "Passed" || result == "Expected Failure") && failed.isEmpty,
+            passed: ["Passed", "Expected Failure", "Skipped"].contains(result) && failed.isEmpty,
             testCount: count,
             durationSeconds: duration,
             flakyTests: flaky,
             failedTests: failed,
             failedTestIdentifiers: failedIDs,
-            passedTestIdentifiers: passedIDs
+            passedTestIdentifiers: passedIDs,
+            skippedTestIdentifiers: skippedIDs
         )
     }
 }

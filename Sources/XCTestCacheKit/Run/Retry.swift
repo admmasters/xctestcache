@@ -44,7 +44,8 @@ public enum Retry {
             flakyTests: flaky,
             failedTests: failed,
             failedTestIdentifiers: failedIDs,
-            passedTestIdentifiers: result.passedTestIdentifiers + result.failedTestIdentifiers.filter(passedNow.contains)
+            passedTestIdentifiers: result.passedTestIdentifiers + result.failedTestIdentifiers.filter(passedNow.contains),
+            skippedTestIdentifiers: result.skippedTestIdentifiers
         )
     }
 }
