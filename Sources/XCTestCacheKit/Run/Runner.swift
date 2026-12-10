@@ -165,10 +165,18 @@ public struct TestRunner {
             log("Booting \(plan.destination.name)…")
             _ = try? Shell.run(["xcrun", "simctl", "bootstatus", plan.destination.udid, "-b"], in: repoRoot)
         }
+        let derivedData = DerivedData.locate(
+            workspace: workspace.url, xcodebuildArguments: config.xcodebuildArguments, repoRoot: repoRoot
+        )
 
         for (index, batch) in batches.enumerated() {
             if batches.count > 1 {
                 log("Batch \(index + 1)/\(batches.count): \(batch.map(\.id.description).joined(separator: ", "))")
+            }
+            if let derivedData {
+                let stale = StaleResources.bundles(for: batch.map(\.id.name), derivedData: derivedData)
+                for bundle in stale { try? FileManager.default.removeItem(at: bundle) }
+                if verbose, !stale.isEmpty { log("Removed \(stale.count) embedded resource bundles so Xcode copies them again") }
             }
             try workspace.writeScheme(batch, parallelizable: policy.isParallel)
             let resultBundle = outDir.appendingPathComponent("batch-\(index + 1).xcresult")

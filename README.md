@@ -273,6 +273,13 @@ xctestcache always adds `ONLY_ACTIVE_ARCH=YES` and `-collect-test-diagnostics ne
 test result, so neither is part of the cache key. Your arguments come after them, so a build setting you
 list, such as `ONLY_ACTIVE_ARCH=NO`, takes precedence.
 
+Before each batch, xctestcache also deletes the copies of package resource bundles
+(`<Package>_<Target>.bundle`) inside the test bundles it's about to run, and inside the host app for
+app-hosted tests, so Xcode copies them again. After a `Package.swift` change, an incremental build can
+update a resource bundle without updating those copies, and tests then miss newly added resources (a
+new `.strings` table returns its keys). It finds the build folder from `-derivedDataPath` if you pass
+one, otherwise from Xcode's DerivedData folder for the generated workspace.
+
 ### Leave out test targets
 
 Some test targets can't run on the simulator, for example a macOS-only tool package in the repo, or a test
