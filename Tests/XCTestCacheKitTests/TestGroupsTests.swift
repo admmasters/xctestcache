@@ -127,6 +127,21 @@ import Testing
         #expect(groups()[1].files.isEmpty)
     }
 
+    /// RefundUITests (in the remainder) subclasses PayUITests, so it runs PayUITests' setUp and
+    /// tests: editing PayUITests.swift must rerun the remainder too.
+    @Test func aClassUsedFromAnotherFileStaysShared() throws {
+        try write("UITests/RefundUITests.swift", "final class RefundUITests: PayUITests {}")
+        #expect(groups()[1].files.isEmpty)
+        let before = keys()
+        try write("UITests/Pay/PayUITests.swift", "final class PayUITests: XCTestCase { override func setUp() {} }")
+        #expect(keys()["other"] != before["other"])
+    }
+
+    @Test func aClassUsedFromObjectiveCStaysShared() throws {
+        try write("UITests/RefundUITests.m", "@interface RefundUITests : PayUITests\n@end")
+        #expect(groups()[1].files.isEmpty)
+    }
+
     @Test func membersAndNestedTypesDoNotStopAClaim() throws {
         try write("UITests/Pay/PayUITests.swift", """
             import XCTest

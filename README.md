@@ -325,9 +325,9 @@ What a group's key covers, and so what reruns it:
 | Change | Reruns |
 |---|---|
 | App code, or anything the UI test target depends on | Every group |
-| A file that holds only classes plans select whole, one of them the group's | That group (and any other group selecting those classes) |
+| A file that holds only classes plans select whole, one of them the group's, and that no other file names | That group (and any other group selecting those classes) |
 | A group's plan | That group, and `other` |
-| Any other file in the UI test target (shared helpers, classes in no plan, a class a plan selects only some methods of, a file that also declares a top-level helper) | Every group |
+| Any other file in the UI test target (shared helpers, classes in no plan, a class a plan selects only some methods of, a file that also declares a top-level helper, a class another file subclasses or calls) | Every group |
 
 This stays correct because every group still depends on the whole app. It saves time when you work on the
 UI tests themselves, and a failing group no longer stops the others being cached. A group's classes are
