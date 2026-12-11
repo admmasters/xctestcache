@@ -124,7 +124,8 @@ packages.
 
 Each test target gets a **cache key**, a fingerprint of everything that could change its result:
 
-- the contents of its own files, and of every target it depends on, all the way down
+- the contents of its own files, and of every target it depends on, all the way down (build-tool plugins
+  it uses count as dependencies)
 - the exact versions of remote Swift packages it uses
 - your Xcode version
 - the simulator's device type and iOS build

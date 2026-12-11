@@ -80,6 +80,16 @@ extension PackageManifest {
                     tDeps.append(.product(name: n, package: v.count > 1 ? v[1] as? String : nil))
                 }
             }
+            // A build-tool plugin generates code into the target, so it's a dependency. With no
+            // package it's found as a by-name dependency is: a target here, else a product.
+            for usage in t["pluginUsages"] as? [[String: Any]] ?? [] {
+                guard let v = usage["plugin"] as? [Any], let n = v.first as? String else { continue }
+                if let package = v.count > 1 ? v[1] as? String : nil {
+                    tDeps.append(.product(name: n, package: package))
+                } else {
+                    tDeps.append(.byName(n))
+                }
+            }
             targets.append(Target(name: tName, type: t["type"] as? String ?? "regular", path: t["path"] as? String, dependencies: tDeps))
         }
 
