@@ -51,6 +51,15 @@ import Testing
         #expect(merged.failedTestIdentifiers == ["FeatureTests/Suite/b()"])
     }
 
+    /// A crash that stopped other tests running isn't cleared by the crashed test passing alone.
+    @Test func anUnexplainedFailureIsNotRetriedOrCleared() {
+        var crashed = result(passed: false, failed: ["a()"], passedTests: ["c()"])
+        crashed.unexplainedFailure = true
+        #expect(!Retry.isRetryable(crashed))
+        #expect(Retry.onlyTestingArguments([crashed]).isEmpty)
+        #expect(!Retry.merge(crashed, retry: result(passed: true, passedTests: ["a()"])).passed)
+    }
+
     /// A retry that didn't run a test (build failure, or no result bundle) must not count as a pass.
     @Test func aTestTheRetryDidNotRunStaysFailed() {
         let first = result(passed: false, failed: ["a()"])

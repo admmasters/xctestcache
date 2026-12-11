@@ -131,7 +131,7 @@ public enum TestGroups {
     /// group had no tests in the run, or the bundle failed in a way no test explains (a crash, a
     /// build failure), which can't be put on one group.
     public static func slice(_ result: BundleResult, for group: TestGroup) -> BundleResult? {
-        if !result.passed, result.failedTestIdentifiers.isEmpty { return nil }
+        if result.unexplainedFailure || (!result.passed && result.failedTestIdentifiers.isEmpty) { return nil }
         let failed = zip(result.failedTests, result.failedTestIdentifiers).filter { group.contains(identifier: $0.1) }
         let passed = result.passedTestIdentifiers.filter { group.contains(identifier: $0) }
         let skipped = result.skippedTestIdentifiers.filter { group.contains(identifier: $0) }
@@ -151,7 +151,8 @@ public enum TestGroups {
             failedTests: failed.map(\.0),
             failedTestIdentifiers: failed.map(\.1),
             passedTestIdentifiers: passed,
-            skippedTestIdentifiers: skipped
+            skippedTestIdentifiers: skipped,
+            unexplainedFailure: false
         )
     }
 

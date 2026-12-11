@@ -8,9 +8,11 @@ import Foundation
 /// `name.2.png`, finds none, and writes one next to every snapshot in the target.
 public enum Retry {
     /// A target with failed tests that a retry could clear. A failure with no failed test (a build
-    /// failure, or a crash before any test reported) has nothing to rerun, so it stays failed.
+    /// failure, or a crash before any test reported) has nothing to rerun, and one no failed test
+    /// explains (a crash that stopped other tests running) can't be cleared by rerunning them, so
+    /// both stay failed.
     public static func isRetryable(_ result: BundleResult) -> Bool {
-        !result.passed && !result.failedTestIdentifiers.isEmpty
+        !result.passed && !result.failedTestIdentifiers.isEmpty && !result.unexplainedFailure
     }
 
     /// `-only-testing` arguments for every retryable failure.
@@ -45,7 +47,8 @@ public enum Retry {
             failedTests: failed,
             failedTestIdentifiers: failedIDs,
             passedTestIdentifiers: result.passedTestIdentifiers + result.failedTestIdentifiers.filter(passedNow.contains),
-            skippedTestIdentifiers: result.skippedTestIdentifiers
+            skippedTestIdentifiers: result.skippedTestIdentifiers,
+            unexplainedFailure: result.unexplainedFailure
         )
     }
 }
