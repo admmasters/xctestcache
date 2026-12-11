@@ -92,4 +92,26 @@ import Testing
         let working = try ChangeSet.fromGit(repoRoot: dir, base: "HEAD~1", head: nil)
         #expect(working.files == ["new.swift", "old.swift", "untracked.swift"])
     }
+
+    /// git quotes these paths by default (`"D\303\251faut.json"`), and then they match no file.
+    @Test func pathsWithNonASCIIOrSpacesComeBackAsTheyAreOnDisk() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xctestcache-git-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func git(_ args: String...) throws { try Shell.run(["git"] + args, in: dir) }
+        try git("init", "-q", "-b", "main")
+        try git("config", "user.email", "test@example.com")
+        try git("config", "user.name", "Test")
+        try "a".write(to: dir.appendingPathComponent("Défaut.json"), atomically: true, encoding: .utf8)
+        try git("add", ".")
+        try git("commit", "-q", "-m", "one")
+        try "b".write(to: dir.appendingPathComponent("Défaut.json"), atomically: true, encoding: .utf8)
+        try "c".write(to: dir.appendingPathComponent(" spaced .swift"), atomically: true, encoding: .utf8)
+
+        let working = try ChangeSet.fromGit(repoRoot: dir, base: "HEAD", head: nil)
+        #expect(working.files == [" spaced .swift", "Défaut.json"])
+        let listed = try ChangeSet.paths(["ls-files", "-co", "--exclude-standard"], in: dir)
+        #expect(Set(listed) == [" spaced .swift", "Défaut.json"])
+        #expect(listed.allSatisfy { FileManager.default.fileExists(atPath: dir.appendingPathComponent($0).path) })
+    }
 }

@@ -47,8 +47,7 @@ public struct RunPlanner {
         let xcodeBuild = try Self.xcodeBuild()
         let hasher = TargetHasher(graph: graph, paths: paths, pins: try pins())
 
-        let repoFiles = try Shell.run(["git", "ls-files", "-co", "--exclude-standard"], in: paths.root)
-            .split(separator: "\n").map(String.init)
+        let repoFiles = try ChangeSet.paths(["ls-files", "-co", "--exclude-standard"], in: paths.root)
         let unowned = hasher.unownedDigest(repoFiles: repoFiles, ignore: config.ignore.map(Glob.init))
 
         var context = [
