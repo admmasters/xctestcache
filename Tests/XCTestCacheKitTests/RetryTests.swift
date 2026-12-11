@@ -60,6 +60,15 @@ import Testing
         #expect(!Retry.merge(crashed, retry: result(passed: true, passedTests: ["a()"])).passed)
     }
 
+    /// The retried test passed, but the retry run then crashed or failed outside any test.
+    @Test func aRetryWithAnUnexplainedFailureClearsNothing() {
+        let first = result(passed: false, failed: ["a()"], passedTests: ["c()"])
+        var retry = result(passed: false, passedTests: ["a()"])
+        retry.unexplainedFailure = true
+        let merged = Retry.merge(first, retry: retry)
+        #expect(merged == first && !merged.passed && Retry.isRetryable(merged))
+    }
+
     /// A retry that didn't run a test (build failure, or no result bundle) must not count as a pass.
     @Test func aTestTheRetryDidNotRunStaysFailed() {
         let first = result(passed: false, failed: ["a()"])
