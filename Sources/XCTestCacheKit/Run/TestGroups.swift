@@ -10,8 +10,8 @@ public struct TestGroup: Sendable, Equatable {
     /// tests it leaves out.
     public let selections: [String]
     public let isRemainder: Bool
-    /// Repo-relative files that declare this group's classes. The target's other files are
-    /// shared by every group.
+    /// Repo-relative files that hold only tests plan groups select whole, including this
+    /// group's. The target's other files are shared by every group, the remainder included.
     public let files: [String]
 
     public static let remainderName = "other"
@@ -55,7 +55,14 @@ public enum TestGroups {
         }
         guard !selectionsByPlan.isEmpty else { return [] }
 
-        let declarations = classDeclarations(in: targetFiles, paths: paths)
+        // A file can be left out of the shared hash only if no other group has tests in it: every
+        // class it declares is selected whole by some plan, and it declares nothing at top level
+        // (a helper, an extension) that other tests could use. Otherwise editing it could leave the
+        // remainder, or another group, with a stale pass.
+        let wholeClasses = Set(selectionsByPlan.flatMap { $0.selections.filter { !$0.contains("/") } })
+        let claimable = declarations(in: targetFiles, paths: paths).filter { _, declared in
+            !declared.hasOtherDeclarations && !declared.classes.isEmpty && declared.classes.isSubset(of: wholeClasses)
+        }
         var names = Set<String>()
         var groups: [TestGroup] = []
         for (plan, selections) in selectionsByPlan {
@@ -63,7 +70,7 @@ public enum TestGroups {
             if names.contains(name) || name == TestGroup.remainderName { name = plan }
             names.insert(name)
             let classes = Set(selections.map { String($0.split(separator: "/").first ?? "") })
-            let files = declarations.filter { !$0.value.isDisjoint(with: classes) }.map(\.key).sorted()
+            let files = claimable.filter { !$0.value.classes.isDisjoint(with: classes) }.map(\.key).sorted()
             groups.append(TestGroup(name: name, plan: plan, selections: selections, files: files))
         }
         let all = Array(Set(groups.flatMap(\.selections))).sorted()
@@ -82,18 +89,40 @@ public enum TestGroups {
         return nil
     }
 
-    /// Class names each Swift file declares, by file.
-    static func classDeclarations(in files: [String], paths: RepoPaths) -> [String: Set<String>] {
-        // Ordinary declarations: `class Name`, `final class Name`, with any attributes before.
-        let regex = try! NSRegularExpression(pattern: #"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)"#)
-        var result: [String: Set<String>] = [:]
+    /// What a Swift file declares, as far as claiming it for a group goes.
+    struct Declarations: Equatable {
+        /// Every `class Name` in the file, nested or not, and in comments too. Extra names only keep
+        /// a file shared, which is the safe side.
+        var classes: Set<String> = []
+        /// Whether it declares anything else at top level (a line starting with `struct`,
+        /// `extension`, `func` and so on), which tests outside the file could depend on.
+        var hasOtherDeclarations = false
+    }
+
+    /// Not class names: `class func`, `class var` and the like declare members.
+    static let classMemberKeywords: Set<String> = [
+        "func", "var", "let", "subscript", "init", "deinit", "override", "final", "static", "typealias",
+        "public", "internal", "private", "fileprivate", "open", "nonisolated",
+    ]
+
+    /// What each Swift file declares, by file.
+    static func declarations(in files: [String], paths: RepoPaths) -> [String: Declarations] {
+        let classRegex = try! NSRegularExpression(pattern: #"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)"#)
+        // Top level by convention: at the start of a line, after any attributes and modifiers.
+        let otherRegex = try! NSRegularExpression(
+            pattern: #"^(?:@[A-Za-z_][A-Za-z0-9_.]*(?:\([^)\n]*\))?[ \t]+)*(?:(?:public|internal|private|fileprivate|open|final|nonisolated|package)[ \t]+)*(?:struct|enum|actor|protocol|extension|func|let|var|typealias|macro)\b"#,
+            options: [.anchorsMatchLines]
+        )
+        var result: [String: Declarations] = [:]
         for file in files where file.hasSuffix(".swift") {
             guard let text = try? String(contentsOf: paths.absolute(file), encoding: .utf8) else { continue }
             let range = NSRange(text.startIndex..., in: text)
-            let names = regex.matches(in: text, range: range).compactMap { match in
+            let names = classRegex.matches(in: text, range: range).compactMap { match in
                 Range(match.range(at: 1), in: text).map { String(text[$0]) }
-            }
-            if !names.isEmpty { result[file] = Set(names) }
+            }.filter { !classMemberKeywords.contains($0) }
+            result[file] = Declarations(
+                classes: Set(names), hasOtherDeclarations: otherRegex.firstMatch(in: text, range: range) != nil
+            )
         }
         return result
     }

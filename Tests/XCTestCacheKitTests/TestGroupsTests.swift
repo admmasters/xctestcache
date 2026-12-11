@@ -65,7 +65,8 @@ import Testing
     @Test func onePlanGroupPerSelectingPlanPlusTheRemainder() {
         let groups = groups()
         #expect(groups.map(\.name) == ["LoginUITests", "PayUITests", "other"])
-        #expect(groups[0].files == ["UITests/Login/LoginUITests.swift"])
+        // Login selects one method, so LoginUITests' other tests are in the remainder: its file is shared.
+        #expect(groups[0].files.isEmpty)
         #expect(groups[1].files == ["UITests/Pay/PayUITests.swift"])
         #expect(groups[2].isRemainder && groups[2].files.isEmpty)
         #expect(Set(groups[2].selections) == ["LoginUITests/testSignIn()", "PayUITests"])
@@ -99,6 +100,46 @@ import Testing
         #expect(before["PayUITests"] != after["PayUITests"])
         #expect(before["LoginUITests"] == after["LoginUITests"])
         #expect(before["other"] == after["other"])
+    }
+
+    /// LoginUITests/testSignOut() is in the remainder, though the Login plan selects another
+    /// method of the same class.
+    @Test func editingATestInAPartlySelectedClassRerunsTheRemainder() throws {
+        let before = keys()
+        try write("UITests/Login/LoginUITests.swift", "@MainActor\nclass LoginUITests: BaseUITest { func testSignOut() {} }")
+        let after = keys()
+        #expect(before.allSatisfy { after[$0.key] != $0.value })
+    }
+
+    @Test func aFileWithTestsOutsideTheGroupStaysShared() throws {
+        try write("UITests/Pay/PayUITests.swift", "final class PayUITests: XCTestCase {}\nfinal class RefundUITests: XCTestCase {}")
+        #expect(groups()[1].files.isEmpty)
+        let before = keys()
+        try write("UITests/Pay/PayUITests.swift", "final class PayUITests: XCTestCase {}\nfinal class RefundUITests: XCTestCase { func testRefund() {} }")
+        let after = keys()
+        #expect(before["other"] != after["other"])
+    }
+
+    @Test func aFileWithTopLevelHelpersStaysShared() throws {
+        try write("UITests/Pay/PayUITests.swift", "final class PayUITests: XCTestCase {}\n\n@MainActor func payHelper() {}")
+        #expect(groups()[1].files.isEmpty)
+        try write("UITests/Pay/PayUITests.swift", "final class PayUITests: XCTestCase {}\nextension XCUIApplication {}")
+        #expect(groups()[1].files.isEmpty)
+    }
+
+    @Test func membersAndNestedTypesDoNotStopAClaim() throws {
+        try write("UITests/Pay/PayUITests.swift", """
+            import XCTest
+
+            @MainActor
+            final class PayUITests: XCTestCase {
+                class func setUpOnce() {}
+                class var name: String { "" }
+                private enum Card { case visa }
+                func testPay() {}
+            }
+            """)
+        #expect(groups()[1].files == ["UITests/Pay/PayUITests.swift"])
     }
 
     @Test func editingASharedFileRerunsEveryGroup() throws {
