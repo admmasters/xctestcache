@@ -155,6 +155,13 @@ import Testing
         #expect(groups().allSatisfy { TestGroups.slice(crashed, for: $0) == nil })
     }
 
+    /// A crash in one group's test may have stopped every group's tests, so none of them passes.
+    @Test func anUnexplainedFailureFailsEveryGroup() {
+        var crashed = bundle(passed: false, failed: ["SettingsUITests/testTheme()"], passedTests: ["PayUITests/testPay()"])
+        crashed.unexplainedFailure = true
+        #expect(groups().allSatisfy { TestGroups.slice(crashed, for: $0) == nil })
+    }
+
     @Test func skippedTestsAreCountedApartAndAGroupOfOnlySkippedTestsPasses() throws {
         let result = bundle(
             passed: true, failed: [], passedTests: ["PayUITests/testPay()"],

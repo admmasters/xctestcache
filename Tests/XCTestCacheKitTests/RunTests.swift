@@ -58,6 +58,44 @@ import Testing
         #expect(noneRan.passed && noneRan.testCount == 0 && noneRan.skippedTestIdentifiers.count == 1)
     }
 
+    static func parse(bundleResult: String, suiteResult: String, cases: [(String, String?)], suiteChildren: [String] = []) throws -> BundleResult {
+        let caseJSON = cases.map { name, result in
+            let field = result.map { #","result":"\#($0)""# } ?? ""
+            return #"{"name":"\#(name)","nodeIdentifier":"Suite/\#(name)","nodeType":"Test Case"\#(field)}"#
+        }
+        let json = #"{"testNodes":[{"nodeType":"Test Plan","children":[{"name":"T","nodeType":"Unit test bundle","result":"\#(bundleResult)","#
+            + #""children":[{"name":"Suite","nodeType":"Test Suite","result":"\#(suiteResult)","children":["#
+            + (caseJSON + suiteChildren).joined(separator: ",") + "]}]}]}]}"
+        return try #require(ResultBundle.parse(Data(json.utf8)).first)
+    }
+
+    /// A test that didn't finish (a crash, a hang) has no positive result. It's a failure, not a pass.
+    @Test func aTestWithNoPositiveResultIsAFailure() throws {
+        let result = try Self.parse(bundleResult: "Failed", suiteResult: "Failed", cases: [
+            ("a()", "Passed"), ("b()", "unknown"), ("c()", nil), ("d()", "Expected Failure"),
+        ])
+        #expect(!result.passed && !result.unexplainedFailure)
+        #expect(result.failedTestIdentifiers == ["T/Suite/b()", "T/Suite/c()"])
+        #expect(result.passedTestIdentifiers == ["T/Suite/a()", "T/Suite/d()"])
+    }
+
+    /// A crash reported on the suite may have stopped other tests running, so no retry of the
+    /// failed tests can clear it.
+    @Test func aFailureOnTheSuiteIsUnexplained() throws {
+        let message = #"{"name":"Crash: T at <external symbol>","nodeType":"Failure Message"}"#
+        let crashed = try Self.parse(
+            bundleResult: "Failed", suiteResult: "Failed", cases: [("a()", "Failed")], suiteChildren: [message]
+        )
+        #expect(!crashed.passed && crashed.unexplainedFailure && !Retry.isRetryable(crashed))
+    }
+
+    @Test func aFailedSuiteOrBundleWithNoFailedTestIsUnexplained() throws {
+        let suite = try Self.parse(bundleResult: "Failed", suiteResult: "Failed", cases: [("a()", "Passed")])
+        #expect(!suite.passed && suite.unexplainedFailure)
+        let bundle = try Self.parse(bundleResult: "Failed", suiteResult: "Passed", cases: [("a()", "Passed")])
+        #expect(!bundle.passed && bundle.unexplainedFailure)
+    }
+
     @Test func cleanPassHasNoFlakes() throws {
         let ui = try bundle("AppUITests")
         #expect(ui.passed && ui.flakyTests.isEmpty && ui.testCount == 1)

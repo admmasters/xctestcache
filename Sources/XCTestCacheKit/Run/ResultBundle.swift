@@ -19,6 +19,10 @@ public struct BundleResult: Sendable, Equatable {
     /// `-only-testing` identifiers of the tests that skipped themselves (`XCTSkip`, a disabled trait).
     /// Not failures, so they don't stop a target passing, but they didn't run either.
     public let skippedTestIdentifiers: [String]
+    /// Whether the bundle reported a failure no test case explains: a failure message on the
+    /// bundle or a suite (a crash, a failing class setUp), or a failed suite with no failed test.
+    /// Tests may not have run, so passing its failed tests on a retry can't make it pass.
+    public var unexplainedFailure = false
 }
 
 public enum ResultBundle {
@@ -56,8 +60,11 @@ public enum ResultBundle {
         var failedIDs: [String] = []
         var passedIDs: [String] = []
         var skippedIDs: [String] = []
+        var unexplained = false
 
-        func visit(_ n: [String: Any], path: [String]) {
+        /// Returns the number of failed tests under `n`.
+        @discardableResult
+        func visit(_ n: [String: Any], path: [String]) -> Int {
             let type = n["nodeType"] as? String ?? ""
             let testName = n["name"] as? String ?? "?"
             if type == "Test Case" {
@@ -68,24 +75,34 @@ public enum ResultBundle {
                 let repetitions = (n["children"] as? [[String: Any]] ?? []).filter { $0["nodeType"] as? String == "Repetition" }
                 if result == "Skipped" {
                     skippedIDs.append(identifier)
-                    return
+                    return 0
                 }
                 count += 1
-                if result == "Failed" {
+                // Only a positive result is a pass: "unknown", or none, is a test that didn't finish.
+                guard result == "Passed" || result == "Expected Failure" else {
                     failed.append(id)
                     failedIDs.append(identifier)
-                } else {
-                    passedIDs.append(identifier)
-                    if repetitions.contains(where: { $0["result"] as? String == "Failed" }) {
-                        flaky.append(id)
-                    }
+                    return 1
                 }
-                return
+                passedIDs.append(identifier)
+                if repetitions.contains(where: { $0["result"] as? String == "Failed" }) {
+                    flaky.append(id)
+                }
+                return 0
+            }
+            if type == "Failure Message" {
+                unexplained = true
+                return 0
             }
             let next = type == "Test Suite" ? path + [testName] : path
-            for child in n["children"] as? [[String: Any]] ?? [] { visit(child, path: next) }
+            var failures = 0
+            for child in n["children"] as? [[String: Any]] ?? [] { failures += visit(child, path: next) }
+            if type == "Test Suite", n["result"] as? String == "Failed", failures == 0 { unexplained = true }
+            return failures
         }
         for child in node["children"] as? [[String: Any]] ?? [] { visit(child, path: []) }
+        let result = node["result"] as? String ?? ""
+        if result == "Failed", failed.isEmpty { unexplained = true }
 
         // test://com.apple.xcode/<container>/<bundle>
         var container: String?
@@ -95,18 +112,18 @@ public enum ResultBundle {
         }
 
         // A bundle whose every test skipped itself reports "Skipped": nothing failed, so it passes.
-        let result = node["result"] as? String ?? ""
         return BundleResult(
             containerName: container,
             name: name,
-            passed: ["Passed", "Expected Failure", "Skipped"].contains(result) && failed.isEmpty,
+            passed: ["Passed", "Expected Failure", "Skipped"].contains(result) && failed.isEmpty && !unexplained,
             testCount: count,
             durationSeconds: duration,
             flakyTests: flaky,
             failedTests: failed,
             failedTestIdentifiers: failedIDs,
             passedTestIdentifiers: passedIDs,
-            skippedTestIdentifiers: skippedIDs
+            skippedTestIdentifiers: skippedIDs,
+            unexplainedFailure: unexplained
         )
     }
 }
