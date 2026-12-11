@@ -320,13 +320,14 @@ What a group's key covers, and so what reruns it:
 | Change | Reruns |
 |---|---|
 | App code, or anything the UI test target depends on | Every group |
-| A file that declares a group's classes | That group |
+| A file that holds only classes plans select whole, one of them the group's | That group (and any other group selecting those classes) |
 | A group's plan | That group, and `other` |
-| Any other file in the UI test target (shared helpers, classes in no plan) | Every group |
+| Any other file in the UI test target (shared helpers, classes in no plan, a class a plan selects only some methods of, a file that also declares a top-level helper) | Every group |
 
 This stays correct because every group still depends on the whole app. It saves time when you work on the
 UI tests themselves, and a failing group no longer stops the others being cached. A group's classes are
-found by their `class Name` declarations.
+found by their `class Name` declarations. To get the most from groups, keep each plan's test classes in
+files of their own, selected whole, and helpers in separate files.
 
 UI tests often need settings the plan gives them. Pass test environment variables with xcodebuild's
 `TEST_RUNNER_` prefix, and add them to the key:
