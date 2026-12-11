@@ -161,9 +161,11 @@ public enum TestGroups {
     public static func filterArguments(bundle: String, running: [TestGroup], all: [TestGroup]) -> [String] {
         let needed = Set(running.filter { !$0.isRemainder }.flatMap(\.selections))
         if running.contains(where: \.isRemainder) {
-            // A class two plans select stays in if either of their groups runs.
+            // A skip that overlaps a needed selection is dropped, so a test a running group needs
+            // always runs: a class two plans select, a class whose method another plan selects, or
+            // a method of a class another plan selects whole. The extra tests run but go to no group.
             let skipped = Set(all.filter { !$0.isRemainder && !running.contains($0) }.flatMap(\.selections))
-                .subtracting(needed)
+                .filter { skip in !needed.contains { $0 == skip || $0.hasPrefix(skip + "/") || skip.hasPrefix($0 + "/") } }
             return ["-only-testing:\(bundle)"] + skipped.sorted().map { "-skip-testing:\(bundle)/\($0)" }
         }
         return needed.sorted().map { "-only-testing:\(bundle)/\($0)" }

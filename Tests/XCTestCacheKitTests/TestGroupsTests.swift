@@ -234,6 +234,22 @@ import Testing
         ])
     }
 
+    /// A skip of a cached group's selection must not take out a test a running group needs,
+    /// whether the skip is the needed test's class or one of the needed class's methods.
+    @Test func skipsNeverCoverATestARunningGroupNeeds() {
+        let whole = TestGroup(name: "A", plan: "A.xctestplan", selections: ["LoginTests"])
+        let method = TestGroup(name: "B", plan: "B.xctestplan", selections: ["LoginTests/testA()", "PayTests"])
+        let other = TestGroup(name: "other", plan: nil, selections: ["LoginTests", "LoginTests/testA()", "PayTests"], isRemainder: true)
+        let all = [whole, method, other]
+
+        // B and the remainder run, A is cached: skipping LoginTests would skip B's testA().
+        #expect(TestGroups.filterArguments(bundle: "UI", running: [method, other], all: all) == ["-only-testing:UI"])
+        // A and the remainder run, B is cached: skipping LoginTests/testA() would skip one of A's tests.
+        #expect(TestGroups.filterArguments(bundle: "UI", running: [whole, other], all: all) == [
+            "-only-testing:UI", "-skip-testing:UI/PayTests",
+        ])
+    }
+
     @Test func parsesUITestGroupsConfig() throws {
         let config = try Config.parse("uiTestGroups:\n  - target: AppUITests\n    plans: [\"Packages/**/*UITests.xctestplan\"]\n")
         #expect(config.uiTestGroups == [Config.TestGroupSplit(target: "AppUITests", plans: ["Packages/**/*UITests.xctestplan"])])
