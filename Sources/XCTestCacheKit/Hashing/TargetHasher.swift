@@ -61,7 +61,9 @@ public final class TargetHasher {
             lines.append("dep \(dep) \(hash(dep))")
         }
         for ext in target.external.sorted(by: { ($0.package, $0.product) < ($1.package, $1.product) }) {
-            let pin = pins[ext.package] ?? (ext.package == "unknown" ? allPins : "unresolved")
+            // An identity with no pin (an unknown package, or one guessed from a product or
+            // package name that isn't the pin's) could be any of them: key on every pin.
+            let pin = pins[ext.package] ?? allPins
             lines.append("external \(ext.package):\(ext.product) \(pin)")
         }
         return Self.sha(lines.joined(separator: "\n"))
