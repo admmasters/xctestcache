@@ -22,6 +22,8 @@ public struct RunPlan: Sendable {
     public let unownedFiles: [String]
     /// Every group of each split target, cached or not.
     public var groups: [TargetID: [TestGroup]] = [:]
+    /// Problems that didn't stop planning, such as a cache entry that couldn't be read.
+    public var warnings: [String] = []
 
     public var toRun: [PlannedTarget] { targets.filter { $0.hit == nil } }
     public var cached: [PlannedTarget] { targets.filter { $0.hit != nil } }
@@ -70,6 +72,10 @@ public struct RunPlanner {
         let excluded = config.excludeTargets.map(Glob.init)
         var planned: [PlannedTarget] = []
         var groupsByTarget: [TargetID: [TestGroup]] = [:]
+        var warnings: [String] = []
+        func hit(_ key: String) -> CacheEntry? {
+            ignoreCache ? nil : Self.lookup(key, in: cache, warnings: &warnings)
+        }
         for target in graph.testTargets where !(skipUI && target.kind == .uiTests) {
             if Self.isExcluded(target, by: excluded) { continue }
             // Per target, so marking one target serial doesn't invalidate the rest.
@@ -77,7 +83,7 @@ public struct RunPlanner {
             let groups = splitGroups(for: target, repoFiles: repoFiles, hasher: hasher)
             if groups.isEmpty {
                 let key = hasher.key(target.id, context: targetContext)
-                planned.append(PlannedTarget(target: target, key: key, hit: ignoreCache ? nil : try cache.get(key)))
+                planned.append(PlannedTarget(target: target, key: key, hit: hit(key)))
                 continue
             }
             groupsByTarget[target.id] = groups
@@ -85,13 +91,25 @@ public struct RunPlanner {
             for group in groups {
                 let key = hasher.key(target.id, group: group, claimed: claimed, context: targetContext)
                 planned.append(PlannedTarget(
-                    target: target, key: key, hit: ignoreCache ? nil : try cache.get(key), group: group
+                    target: target, key: key, hit: hit(key), group: group
                 ))
             }
         }
         var plan = RunPlan(targets: planned, destination: destination, xcodeBuild: xcodeBuild, unownedFiles: unowned.files)
         plan.groups = groupsByTarget
+        plan.warnings = warnings
         return plan
+    }
+
+    /// The cached pass for `key`. An entry that can't be read (corrupt, unreadable) is a miss, so
+    /// the target runs again, and a warning: one bad file mustn't stop the whole run.
+    static func lookup(_ key: String, in cache: ResultCache, warnings: inout [String]) -> CacheEntry? {
+        do {
+            return try cache.get(key)
+        } catch {
+            warnings.append("Couldn't read the cached result \(key.prefix(12)), so it runs again: \(error)")
+            return nil
+        }
     }
 
     /// Key lines for `hash.files`. A directory has no contents of its own to digest, so every
@@ -223,17 +241,17 @@ public struct TestRunner {
         )
         let batch = Batch(runner: self, plan: plan, derivedData: derivedData, outDir: outDir)
 
-        func store(_ planned: PlannedTarget, _ result: BundleResult?) throws {
+        func store(_ planned: PlannedTarget, _ result: BundleResult?) {
             guard let result else { return outcomes.append((planned, .noResult)) }
             guard result.passed else { return outcomes.append((planned, .failed(result))) }
             outcomes.append((planned, .passed(result)))
             if record {
-                try cache.put(CacheEntry(
+                Self.record(CacheEntry(
                     key: planned.key, target: planned.target.id, flakyTests: result.flakyTests,
                     testCount: result.testCount, durationSeconds: result.durationSeconds,
                     xcodeBuild: plan.xcodeBuild, destination: plan.destination.description,
                     commit: commit.sha, dirty: commit.dirty, recordedAt: Date()
-                ))
+                ), label: planned.label, in: cache, log: log)
             }
         }
 
@@ -245,7 +263,7 @@ public struct TestRunner {
             for target in targets {
                 guard let planned = byID[target.id] else { continue }
                 // Names are unique within a batch (see Batches.split).
-                try store(planned, results.first { $0.name == target.id.name })
+                store(planned, results.first { $0.name == target.id.name })
             }
         }
         for (offset, (id, running)) in grouped.sorted(by: { $0.key < $1.key }).enumerated() {
@@ -259,11 +277,21 @@ public struct TestRunner {
             let results = try batch.run([target], number: number, filter: filter, bundles: &bundles, log: log)
             let result = results.first { $0.name == id.name }
             for planned in running {
-                try store(planned, result.flatMap { TestGroups.slice($0, for: planned.group!) })
+                store(planned, result.flatMap { TestGroups.slice($0, for: planned.group!) })
             }
         }
         outcomes.sort { ($0.0.target.id, $0.0.label) < ($1.0.target.id, $1.0.label) }
         return RunReport(outcomes: outcomes, resultBundles: bundles)
+    }
+
+    /// Records a pass. A failed write (a full disk, say) is logged and the run goes on: the pass
+    /// still counts, it just runs again next time.
+    static func record(_ entry: CacheEntry, label: String, in cache: ResultCache, log: (String) -> Void) {
+        do {
+            try cache.put(entry)
+        } catch {
+            log("warning: couldn't record the pass for \(label), so it runs again next time: \(error)")
+        }
     }
 
     /// One `xcodebuild test` run and its retries.

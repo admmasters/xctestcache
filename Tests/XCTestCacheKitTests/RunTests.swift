@@ -2,6 +2,38 @@ import Foundation
 import Testing
 @testable import XCTestCacheKit
 
+@Suite struct CacheErrorTests {
+    struct BrokenCache: ResultCache {
+        struct Failure: Error {}
+        func get(_ key: String) throws -> CacheEntry? { throw Failure() }
+        func put(_ entry: CacheEntry) throws { throw Failure() }
+    }
+
+    static let entry = CacheEntry(
+        key: "abc", target: TargetID(container: "App.xcodeproj", name: "AppTests"), flakyTests: [], testCount: 1,
+        durationSeconds: 1, xcodeBuild: "Xcode", destination: "sim", commit: "sha", dirty: false, recordedAt: Date()
+    )
+
+    @Test func anUnreadableEntryIsAMissWithAWarning() throws {
+        var warnings: [String] = []
+        #expect(RunPlanner.lookup("abcdef0123456789", in: BrokenCache(), warnings: &warnings) == nil)
+        #expect(warnings.count == 1 && warnings[0].contains("abcdef012345"))
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xctestcache-corrupt-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try "{ not json".write(to: dir.appendingPathComponent("abc.json"), atomically: true, encoding: .utf8)
+        #expect(RunPlanner.lookup("abc", in: LocalCache(directory: dir), warnings: &warnings) == nil)
+        #expect(warnings.count == 2)
+    }
+
+    @Test func aFailedWriteIsLoggedAndTheRunGoesOn() {
+        var logged: [String] = []
+        TestRunner.record(Self.entry, label: "App.xcodeproj:AppTests", in: BrokenCache()) { logged.append($0) }
+        #expect(logged.count == 1 && logged[0].hasPrefix("warning:") && logged[0].contains("App.xcodeproj:AppTests"))
+    }
+}
+
 @Suite struct ResultBundleTests {
     /// Captured from a real run: AppTests has a failing and a flaky XCTest,
     /// FeatureTests has a flaky Swift Testing test, AppUITests passes.
