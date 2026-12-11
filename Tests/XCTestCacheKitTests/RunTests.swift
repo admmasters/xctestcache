@@ -276,6 +276,52 @@ import Testing
         Set(a.keys.filter { a[$0] != b[$0] }.map(\.description))
     }
 
+    /// `Sources/Feature/Resources` links to `Shared/Resources`: a change in the linked folder is a
+    /// change to Feature, and a link cycle doesn't loop.
+    @Test func filesInASymlinkedDirectoryAreHashed() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("xctestcache-link-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+        try fm.createDirectory(at: root.appendingPathComponent("Shared/Resources"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appendingPathComponent("Sources/Feature"), withIntermediateDirectories: true)
+        try "1".write(to: root.appendingPathComponent("Shared/Resources/strings.json"), atomically: true, encoding: .utf8)
+        try "x".write(to: root.appendingPathComponent("Sources/Feature/A.swift"), atomically: true, encoding: .utf8)
+        try fm.createSymbolicLink(atPath: root.appendingPathComponent("Sources/Feature/Resources").path,
+                                  withDestinationPath: "../../Shared/Resources")
+        try fm.createSymbolicLink(atPath: root.appendingPathComponent("Shared/Resources/loop").path,
+                                  withDestinationPath: "..")
+
+        let id = TargetID(container: "Pkg", name: "Feature")
+        let graph = TargetGraph(targets: [Target(id: id, kind: .library, owned: [.directory("Sources/Feature")])])
+        func hasher() -> TargetHasher { TargetHasher(graph: graph, paths: RepoPaths(root: root), pins: [:]) }
+        let files = hasher().files(under: "Sources/Feature")
+        #expect(files.contains("Sources/Feature/A.swift"))
+        #expect(files.contains("Sources/Feature/Resources"))
+        #expect(files.contains("Sources/Feature/Resources/strings.json"))
+
+        let before = hasher().hash(id)
+        try "2".write(to: root.appendingPathComponent("Shared/Resources/strings.json"), atomically: true, encoding: .utf8)
+        #expect(hasher().hash(id) != before)
+    }
+
+    @Test func aDirectoryInHashFilesIsHashedFileByFile() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("xctestcache-hashdir-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("Config/env"), withIntermediateDirectories: true)
+        try "a".write(to: root.appendingPathComponent("Config/env/test.env"), atomically: true, encoding: .utf8)
+        try "k".write(to: root.appendingPathComponent("key.txt"), atomically: true, encoding: .utf8)
+        func lines() -> [String] {
+            let hasher = TargetHasher(graph: TargetGraph(targets: []), paths: RepoPaths(root: root), pins: [:])
+            return RunPlanner.hashFileLines(["key.txt", "Config"], hasher: hasher)
+        }
+        let before = lines()
+        #expect(before.count == 3 && before[1].hasPrefix("  Config/env/test.env "))
+        try "b".write(to: root.appendingPathComponent("Config/env/test.env"), atomically: true, encoding: .utf8)
+        #expect(lines() != before)
+        // A plain file adds no lines of its own beyond its digest.
+        #expect(TargetHasher(graph: TargetGraph(targets: []), paths: RepoPaths(root: root), pins: [:]).files(under: "key.txt").isEmpty)
+    }
+
     /// A remote whose identity was guessed (`snapshottesting`) and matches no pin
     /// (`swift-snapshot-testing`) must still change the key when the pins change.
     @Test func aRemoteMissingFromThePinsIsKeyedOnEveryPin() {
