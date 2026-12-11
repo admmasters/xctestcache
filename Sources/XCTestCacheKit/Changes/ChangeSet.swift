@@ -29,11 +29,11 @@ public struct ChangeSet: Sendable, Equatable {
         var files = Set<String>()
         if let head {
             let headSHA = try git(["rev-parse", "--verify", head + "^{commit}"], repoRoot)
-            lines(try git(["diff", "--name-only", "--no-renames", baseSHA, headSHA], repoRoot)).forEach { files.insert($0) }
+            try paths(["diff", "--name-only", "--no-renames", baseSHA, headSHA], in: repoRoot).forEach { files.insert($0) }
             return ChangeSet(files: files.sorted(), label: "\(baseLabel)..\(head)")
         }
-        lines(try git(["diff", "--name-only", "--no-renames", baseSHA], repoRoot)).forEach { files.insert($0) }
-        lines(try git(["ls-files", "--others", "--exclude-standard"], repoRoot)).forEach { files.insert($0) }
+        try paths(["diff", "--name-only", "--no-renames", baseSHA], in: repoRoot).forEach { files.insert($0) }
+        try paths(["ls-files", "--others", "--exclude-standard"], in: repoRoot).forEach { files.insert($0) }
         return ChangeSet(files: files.sorted(), label: "\(baseLabel)..working tree")
     }
 
@@ -55,7 +55,11 @@ public struct ChangeSet: Sendable, Equatable {
         try Shell.run(["git"] + args, in: dir).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func lines(_ s: String) -> [String] {
-        s.split(separator: "\n").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    /// Paths a git command lists, read with `-z`. Without it git quotes a path with non-ASCII
+    /// characters (`"D\303\251faut.json"`), which then matches no file and no target.
+    /// `args` starts with the subcommand; `-z` goes straight after it.
+    static func paths(_ args: [String], in dir: URL) throws -> [String] {
+        let command = ["git", args[0], "-z"] + args.dropFirst()
+        return try Shell.run(command, in: dir).split(separator: "\0").map(String.init)
     }
 }
