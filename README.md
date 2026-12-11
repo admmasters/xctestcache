@@ -256,7 +256,7 @@ failed, not passed.
 
 ### Things outside your code that affect tests
 
-If your tests read a file or an environment variable that isn't part of any target, add it to every
+If your tests read a file, a folder or an environment variable that isn't part of any target, add it to every
 cache key:
 
 ```yaml
@@ -432,7 +432,7 @@ Every field is optional, except that `run` needs a `destination` from the config
 | `parallelWorkers` | Xcode decides | Number of simulator clones |
 | `excludeTargets` | `[]` | Test targets never run (name, `container:name` or glob) |
 | `xcodebuildArguments` | `[]` | Extra arguments for `xcodebuild test` |
-| `hash.files` | `[]` | Extra files included in every cache key |
+| `hash.files` | `[]` | Extra files or directories (every file in them) included in every cache key |
 | `hash.env` | `[]` | Environment variables included in every cache key |
 | `uiTestGroups` | `[]` | Test targets to cache in groups, one per test plan (`target`, `plans` globs) |
 

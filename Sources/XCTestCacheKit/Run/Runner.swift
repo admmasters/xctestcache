@@ -60,9 +60,7 @@ public struct RunPlanner {
             "args \(config.xcodebuildArguments.joined(separator: " "))",
             "unowned \(unowned.digest)",
         ]
-        for file in config.hash.files.sorted() {
-            context.append("file \(file) \(hasher.digest(of: file))")
-        }
+        context += Self.hashFileLines(config.hash.files, hasher: hasher)
         for name in config.hash.env.sorted() {
             context.append("env \(name)=\(ProcessInfo.processInfo.environment[name] ?? "<unset>")")
         }
@@ -94,6 +92,19 @@ public struct RunPlanner {
         var plan = RunPlan(targets: planned, destination: destination, xcodeBuild: xcodeBuild, unownedFiles: unowned.files)
         plan.groups = groupsByTarget
         return plan
+    }
+
+    /// Key lines for `hash.files`. A directory has no contents of its own to digest, so every
+    /// file in it gets a line.
+    static func hashFileLines(_ files: [String], hasher: TargetHasher) -> [String] {
+        var lines: [String] = []
+        for file in files.sorted() {
+            lines.append("file \(file) \(hasher.digest(of: file))")
+            for inner in hasher.files(under: file) {
+                lines.append("  \(inner) \(hasher.digest(of: inner))")
+            }
+        }
+        return lines
     }
 
     /// The groups `uiTestGroups` splits `target` into, or none.

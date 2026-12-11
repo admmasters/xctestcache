@@ -126,26 +126,45 @@ public final class TargetHasher {
         pins.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ",")
     }
 
-    /// Repo-relative paths of regular files under a directory, sorted.
+    /// Repo-relative paths of the files under a directory, sorted. A symlink is listed itself
+    /// (its digest is its destination's contents, or the destination path) and, when it points
+    /// at a directory, so is everything under it, at paths through the link: a change in a
+    /// linked folder is a change to the target.
     func files(under relativeDir: String) -> [String] {
-        let root = paths.absolute(relativeDir)
-        guard let enumerator = FileManager.default.enumerator(
-            at: root,
-            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
-            options: []
-        ) else { return [] }
         var result: [String] = []
-        for case let url as URL in enumerator {
+        var visited: Set<String> = []
+        collectFiles(under: paths.absolute(relativeDir), as: relativeDir, into: &result, visited: &visited)
+        return result.sorted()
+    }
+
+    private func collectFiles(under dir: URL, as relativeDir: String, into result: inout [String], visited: inout Set<String>) {
+        guard let real = realpath(dir.path, nil) else { return }
+        let realPath = String(cString: real)
+        free(real)
+        // A link back to a directory already listed (a cycle) adds nothing new.
+        guard visited.insert(realPath).inserted,
+              let enumerator = FileManager.default.enumerator(atPath: realPath)
+        else { return }
+        while let sub = enumerator.nextObject() as? String {
+            let url = URL(fileURLWithPath: realPath).appendingPathComponent(sub)
             if Self.skippedNames.contains(url.lastPathComponent) {
                 enumerator.skipDescendants()
                 continue
             }
-            let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-            if values?.isRegularFile == true || values?.isSymbolicLink == true {
-                result.append(paths.relative(url.path))
+            let relative = relativeDir.isEmpty ? sub : relativeDir + "/" + sub
+            switch enumerator.fileAttributes?[.type] as? FileAttributeType {
+            case .typeRegular?:
+                result.append(relative)
+            case .typeSymbolicLink?:
+                result.append(relative)
+                var isDirectory: ObjCBool = false
+                if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue {
+                    collectFiles(under: url, as: relative, into: &result, visited: &visited)
+                }
+            default:
+                break
             }
         }
-        return result.sorted()
     }
 
     static func order(_ a: OwnedPath, _ b: OwnedPath) -> Bool {
