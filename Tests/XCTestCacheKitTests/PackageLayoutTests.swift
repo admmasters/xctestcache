@@ -19,6 +19,28 @@ import Testing
         PackageManifest.Target(name: name, type: type, path: nil, dependencies: [])
     }
 
+    /// Xcode doesn't say which local package a product comes from, so with two packages vending
+    /// `Utilities`, a target using it depends on both: a change in either reruns it.
+    @Test func aProductTwoPackagesVendBringsInBoth() throws {
+        let root = try tempDir()
+        func package(_ name: String) -> LoadedPackage {
+            LoadedPackage(
+                directory: root.appendingPathComponent("Packages/\(name)"),
+                manifest: PackageManifest(
+                    name: name, dependencies: [], targets: [target("\(name)Utilities", type: "regular")],
+                    products: [PackageManifest.Product(name: "Utilities", targets: ["\(name)Utilities"])]
+                )
+            )
+        }
+        let packages = PackageTargets(packages: [package("A"), package("B")], paths: RepoPaths(root: root))
+        #expect(Set(packages.targets(forProduct: "Utilities")) == [
+            TargetID(container: "Packages/A", name: "AUtilities"), TargetID(container: "Packages/B", name: "BUtilities"),
+        ])
+        #expect(packages.targets(forProduct: "Utilities", packageDirectory: root.appendingPathComponent("Packages/B"))
+            == [TargetID(container: "Packages/B", name: "BUtilities")])
+        #expect(packages.targets(forProduct: "Missing").isEmpty)
+    }
+
     @Test func soleTargetCanKeepItsSourcesDirectlyInSources() throws {
         let pkg = try tempDir()
         try write("", to: pkg.appendingPathComponent("Sources/Components/Button.swift"))

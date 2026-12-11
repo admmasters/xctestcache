@@ -38,15 +38,14 @@ public struct PackageTargets {
     }
 
     /// Targets for a product referenced by an Xcode target. When `packageDirectory`
-    /// is nil (XcodeGen omits it for local packages) every local package is searched.
+    /// is nil (XcodeGen omits it for local packages, and XcodeProj doesn't expose it) every
+    /// local package is searched, and if several vend a product of that name the target
+    /// depends on all of them: it can't be told which one it uses, so a change in any reruns it.
     public func targets(forProduct product: String, packageDirectory: URL? = nil) -> [TargetID] {
         let candidates = packageDirectory.map { dir in
             packages.filter { $0.directory == SwiftPackageLoader.standardise(dir) }
         } ?? packages
-        for package in candidates {
-            if let ids = Self.productTargets(product, in: package, paths: paths) { return ids }
-        }
-        return []
+        return candidates.flatMap { Self.productTargets(product, in: $0, paths: paths) ?? [] }
     }
 
     // MARK: - Helpers
