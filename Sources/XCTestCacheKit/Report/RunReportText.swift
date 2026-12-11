@@ -7,6 +7,7 @@ public enum RunReportText {
             out.append("Unowned files in every key (\(plan.unownedFiles.count)):")
             out += plan.unownedFiles.map { "  - \($0)" }
         }
+        out += plan.warnings.map { "warning: \($0)" }
         out.append("")
         if !plan.cached.isEmpty {
             out.append("Cached (\(plan.cached.count)):")
