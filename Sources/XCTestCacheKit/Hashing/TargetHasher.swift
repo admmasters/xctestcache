@@ -103,8 +103,29 @@ public final class TargetHasher {
         let unowned = repoFiles.filter { file in
             !ignore.contains { $0.matches(file) } && graph.owners(of: file, existsOnDisk: true).isEmpty
         }.sorted()
-        let lines = unowned.map { "\($0) \(digest(of: $0))" }
+        var lines: [String] = []
+        for file in unowned {
+            lines.append("\(file) \(digest(of: file))")
+            for inner in submoduleFiles(file) {
+                lines.append("  \(inner) \(digest(of: inner))")
+            }
+        }
         return (Self.sha(lines.joined(separator: "\n")), unowned)
+    }
+
+    /// git lists a submodule as one path, a directory, whose own digest says nothing of its
+    /// contents. These are its files, as its own git lists them so its ignored build output stays
+    /// out, or every file under it if that fails.
+    func submoduleFiles(_ relativePath: String) -> [String] {
+        var isDirectory: ObjCBool = false
+        let url = paths.absolute(relativePath)
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            return []
+        }
+        guard let listed = try? ChangeSet.paths(["ls-files", "-co", "--exclude-standard"], in: url) else {
+            return files(under: relativePath)
+        }
+        return listed.map { relativePath + "/" + $0 }.sorted()
     }
 
     public func digest(of relativePath: String) -> String {

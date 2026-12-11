@@ -322,6 +322,33 @@ import Testing
         #expect(TargetHasher(graph: TargetGraph(targets: []), paths: RepoPaths(root: root), pins: [:]).files(under: "key.txt").isEmpty)
     }
 
+    @Test func anUnownedSubmoduleIsHashedByItsContents() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xctestcache-submodule-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let lib = dir.appendingPathComponent("lib"), app = dir.appendingPathComponent("app")
+        try FileManager.default.createDirectory(at: lib, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        func git(_ args: String..., in url: URL) throws {
+            try Shell.run(["git", "-c", "user.email=t@e", "-c", "user.name=t", "-c", "protocol.file.allow=always"] + args, in: url)
+        }
+        try git("init", "-q", "-b", "main", in: lib)
+        try "A = 1".write(to: lib.appendingPathComponent("config.xcconfig"), atomically: true, encoding: .utf8)
+        try git("add", ".", in: lib)
+        try git("commit", "-q", "-m", "v1", in: lib)
+        try git("init", "-q", "-b", "main", in: app)
+        try git("submodule", "add", "-q", "../lib", "Vendor/Config", in: app)
+
+        func digest() throws -> String {
+            let hasher = TargetHasher(graph: TargetGraph(targets: []), paths: RepoPaths(root: app), pins: [:])
+            let files = try ChangeSet.paths(["ls-files", "-co", "--exclude-standard"], in: app)
+            #expect(files.contains("Vendor/Config"))
+            return hasher.unownedDigest(repoFiles: files, ignore: []).digest
+        }
+        let before = try digest()
+        try "A = 2".write(to: app.appendingPathComponent("Vendor/Config/config.xcconfig"), atomically: true, encoding: .utf8)
+        #expect(try digest() != before)
+    }
+
     /// A remote whose identity was guessed (`snapshottesting`) and matches no pin
     /// (`swift-snapshot-testing`) must still change the key when the pins change.
     @Test func aRemoteMissingFromThePinsIsKeyedOnEveryPin() {
