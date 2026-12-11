@@ -55,13 +55,17 @@ public enum TestGroups {
         }
         guard !selectionsByPlan.isEmpty else { return [] }
 
-        // A file can be left out of the shared hash only if no other group has tests in it: every
-        // class it declares is selected whole by some plan, and it declares nothing at top level
-        // (a helper, an extension) that other tests could use. Otherwise editing it could leave the
-        // remainder, or another group, with a stale pass.
+        // A file can be left out of the shared hash only if no other group has tests in it or uses
+        // it: every class it declares is selected whole by some plan, no other source file names
+        // one of those classes (a subclass inherits its tests and setUp, a call uses its helpers),
+        // and it declares nothing at top level (a helper, an extension) that other tests could use.
+        // Otherwise editing it could leave the remainder, or another group, with a stale pass.
         let wholeClasses = Set(selectionsByPlan.flatMap { $0.selections.filter { !$0.contains("/") } })
-        let claimable = declarations(in: targetFiles, paths: paths).filter { _, declared in
-            !declared.hasOtherDeclarations && !declared.classes.isEmpty && declared.classes.isSubset(of: wholeClasses)
+        let declared = declarations(in: targetFiles, paths: paths)
+        let claimable = declared.filter { file, declarations in
+            !declarations.hasOtherDeclarations && !declarations.classes.isEmpty
+                && declarations.classes.isSubset(of: wholeClasses)
+                && !declared.contains { $0.key != file && !$0.value.identifiers.isDisjoint(with: declarations.classes) }
         }
         var names = Set<String>()
         var groups: [TestGroup] = []
@@ -124,7 +128,12 @@ public enum TestGroups {
         /// Whether it declares anything else at top level (a line starting with `struct`,
         /// `extension`, `func` and so on), which tests outside the file could depend on.
         var hasOtherDeclarations = false
+        /// Every identifier in the file, to find uses of another file's classes.
+        var identifiers: Set<String> = []
     }
+
+    /// Source files whose text can name a test class: Swift, and Objective-C (which can subclass one).
+    static let sourceExtensions: Set<String> = ["swift", "m", "mm", "h"]
 
     /// Not class names: `class func`, `class var` and the like declare members.
     static let classMemberKeywords: Set<String> = [
@@ -132,7 +141,7 @@ public enum TestGroups {
         "public", "internal", "private", "fileprivate", "open", "nonisolated",
     ]
 
-    /// What each Swift file declares, by file.
+    /// What each source file declares, and the identifiers it uses, by file.
     static func declarations(in files: [String], paths: RepoPaths) -> [String: Declarations] {
         let classRegex = try! NSRegularExpression(pattern: #"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)"#)
         // Top level by convention: at the start of a line, after any attributes and modifiers.
@@ -140,15 +149,25 @@ public enum TestGroups {
             pattern: #"^(?:@[A-Za-z_][A-Za-z0-9_.]*(?:\([^)\n]*\))?[ \t]+)*(?:(?:public|internal|private|fileprivate|open|final|nonisolated|package)[ \t]+)*(?:struct|enum|actor|protocol|extension|func|let|var|typealias|macro)\b"#,
             options: [.anchorsMatchLines]
         )
+        let identifierRegex = try! NSRegularExpression(pattern: #"[A-Za-z_][A-Za-z0-9_]*"#)
         var result: [String: Declarations] = [:]
-        for file in files where file.hasSuffix(".swift") {
+        for file in files where sourceExtensions.contains((file as NSString).pathExtension) {
             guard let text = try? String(contentsOf: paths.absolute(file), encoding: .utf8) else { continue }
             let range = NSRange(text.startIndex..., in: text)
+            let identifiers = Set(identifierRegex.matches(in: text, range: range).compactMap { match in
+                Range(match.range, in: text).map { String(text[$0]) }
+            })
+            // Objective-C can't be claimed (its declarations aren't parsed), only name a class.
+            guard file.hasSuffix(".swift") else {
+                result[file] = Declarations(hasOtherDeclarations: true, identifiers: identifiers)
+                continue
+            }
             let names = classRegex.matches(in: text, range: range).compactMap { match in
                 Range(match.range(at: 1), in: text).map { String(text[$0]) }
             }.filter { !classMemberKeywords.contains($0) }
             result[file] = Declarations(
-                classes: Set(names), hasOtherDeclarations: otherRegex.firstMatch(in: text, range: range) != nil
+                classes: Set(names), hasOtherDeclarations: otherRegex.firstMatch(in: text, range: range) != nil,
+                identifiers: identifiers
             )
         }
         return result
