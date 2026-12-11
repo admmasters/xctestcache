@@ -22,9 +22,10 @@ public enum Retry {
 
     /// `result` after a retry of its failed tests. A failed test that passed in `retry` becomes
     /// flaky; one that failed again, or didn't run (no result for it), stays failed. The target
-    /// passes once no failed test is left.
+    /// passes once no failed test is left. A retry with a failure no test explains (a crash after
+    /// the test passed, a failing class tearDown) counts as no retry: its passes can't be trusted.
     public static func merge(_ result: BundleResult, retry: BundleResult?) -> BundleResult {
-        guard isRetryable(result), let retry else { return result }
+        guard isRetryable(result), let retry, !retry.unexplainedFailure else { return result }
         let passedNow = Set(retry.passedTestIdentifiers)
         var flaky = result.flakyTests
         var failed: [String] = []

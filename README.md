@@ -251,8 +251,9 @@ look for `name.2.png` and write one next to every snapshot in the target.
 
 A retry can clear only failures that belong to particular tests. If the result reports a failure no
 test explains, such as a crash reported on a suite or on the whole bundle, other tests may not have run.
-The target then fails without a retry. A test with no result (one that never finished) counts as
-failed, not passed.
+The target then fails without a retry. The same goes for the retry run itself: if it has such a
+failure, its passes don't count. A test with no result (one that never finished) counts as failed, not
+passed.
 
 ### Things outside your code that affect tests
 

@@ -3,7 +3,7 @@ import Foundation
 
 public enum XCTestCacheVersion {
     /// Part of every cache key. Bump when hashing or result semantics change.
-    public static let current = "0.1.1"
+    public static let current = "0.1.2"
 }
 
 /// Content hashes for targets.
