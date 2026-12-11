@@ -322,6 +322,32 @@ import Testing
         #expect(TargetHasher(graph: TargetGraph(targets: []), paths: RepoPaths(root: root), pins: [:]).files(under: "key.txt").isEmpty)
     }
 
+    /// A and B depend on each other and T depends on B. Hashing A first must not cache B with a
+    /// stand-in for A, or T's key misses A's files.
+    @Test func everyTargetInACycleReachesTheKeyWhateverTheOrder() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xctestcache-cycle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for name in ["A", "B", "T"] {
+            try name.write(to: dir.appendingPathComponent("\(name).swift"), atomically: true, encoding: .utf8)
+        }
+        func id(_ name: String) -> TargetID { TargetID(container: "P", name: name) }
+        let graph = TargetGraph(targets: [
+            Target(id: id("A"), kind: .library, owned: [.file("A.swift")], dependencies: [id("B")]),
+            Target(id: id("B"), kind: .library, owned: [.file("B.swift")], dependencies: [id("A")]),
+            Target(id: id("T"), kind: .unitTests, owned: [.file("T.swift")], dependencies: [id("B")]),
+        ])
+        func keyOfT() -> String {
+            let hasher = TargetHasher(graph: graph, paths: RepoPaths(root: dir), pins: [:])
+            _ = hasher.hash(id("A"))
+            return hasher.hash(id("T"))
+        }
+        let before = keyOfT()
+        #expect(before == TargetHasher(graph: graph, paths: RepoPaths(root: dir), pins: [:]).hash(id("T")))
+        try "A2".write(to: dir.appendingPathComponent("A.swift"), atomically: true, encoding: .utf8)
+        #expect(keyOfT() != before)
+    }
+
     /// A remote whose identity was guessed (`snapshottesting`) and matches no pin
     /// (`swift-snapshot-testing`) must still change the key when the pins change.
     @Test func aRemoteMissingFromThePinsIsKeyedOnEveryPin() {
