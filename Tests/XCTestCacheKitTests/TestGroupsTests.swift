@@ -23,8 +23,11 @@ import Testing
         try write("Packages/Skips/Skips.xctestplan", Self.plan(skipped: ["PayUITests"]))
     }
 
-    static func plan(_ selected: [String] = [], skipped: [String] = [], target: String = "AppUITests") -> String {
-        var entry: [String: Any] = ["target": ["name": target, "containerPath": "container:App.xcodeproj"]]
+    static func plan(
+        _ selected: [String] = [], skipped: [String] = [], target: String = "AppUITests",
+        container: String = "container:App.xcodeproj"
+    ) -> String {
+        var entry: [String: Any] = ["target": ["name": target, "containerPath": container]]
         if !selected.isEmpty { entry["selectedTests"] = selected }
         if !skipped.isEmpty { entry["skippedTests"] = skipped }
         let data = try! JSONSerialization.data(withJSONObject: ["testTargets": [entry]])
@@ -70,6 +73,35 @@ import Testing
         #expect(groups[1].files == ["UITests/Pay/PayUITests.swift"])
         #expect(groups[2].isRemainder && groups[2].files.isEmpty)
         #expect(Set(groups[2].selections) == ["LoginUITests/testSignIn()", "PayUITests"])
+    }
+
+    /// The plans name `container:App.xcodeproj`, so a package's same-named test target isn't split by them.
+    @Test func aPlanOnlySplitsTheTargetInItsContainer() throws {
+        let paths = RepoPaths(root: root)
+        let globs = [Glob("Packages/**/*UITests.xctestplan")]
+        let package = Target(id: TargetID(container: "Packages/UI", name: "AppUITests"), kind: .packageTests)
+        #expect(TestGroups.load(target: package, planGlobs: globs, repoFiles: repoFiles(), targetFiles: [], paths: paths).isEmpty)
+        let nested = Target(id: TargetID(container: "Apps/App.xcodeproj", name: "AppUITests"), kind: .uiTests)
+        try write("Apps/Plans/Nested.xctestplan", Self.plan(["PayUITests"], container: "container:../App.xcodeproj"))
+        #expect(TestGroups.load(
+            target: nested, planGlobs: [Glob("Apps/**/*.xctestplan")], repoFiles: repoFiles(), targetFiles: [], paths: paths
+        ).count == 2)
+        #expect(TestGroups.load(target: target, planGlobs: globs, repoFiles: repoFiles(), targetFiles: [], paths: paths).count == 3)
+    }
+
+    @Test func matchesContainerPathsTheWayXcodeWritesThem() {
+        func matches(_ containerPath: String?, _ container: String, plan: String = "Tests/All.xctestplan") -> Bool {
+            TestGroups.containerMatches(containerPath, container: container, plan: plan)
+        }
+        #expect(matches(nil, "Packages/UI"))
+        #expect(matches("container:App.xcodeproj", "App.xcodeproj"))
+        #expect(matches("container:Examples/Examples.xcodeproj", "Examples/Examples.xcodeproj"))
+        #expect(matches("container:App.xcodeproj", "Apps/App.xcodeproj"))
+        #expect(matches("container:../App.xcodeproj", "App.xcodeproj"))
+        #expect(matches("container:", "Packages/UI") && matches("container:", ""))
+        #expect(!matches("container:", "App.xcodeproj"))
+        #expect(!matches("container:App.xcodeproj", "Packages/UI"))
+        #expect(!matches("container:Packages/UI", "Packages/OtherUI"))
     }
 
     @Test func noSelectingPlanMeansNoSplit() throws {
