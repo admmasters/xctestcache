@@ -121,12 +121,15 @@ public struct RunPlanner {
     }
 
     /// Resolved remote package versions of the generated workspace (what actually
-    /// gets built), resolving first if needed.
+    /// gets built), resolving first if needed: when there are none yet, or the project's own
+    /// `Package.resolved` changed and was copied in again (it may lack pins the workspace needs).
     func pins() throws -> [String: String] {
-        try workspace.write(containers: GeneratedWorkspace.containers(of: graph), seedResolved: ResolvedPins.file(for: entry))
+        let reseeded = try workspace.write(
+            containers: GeneratedWorkspace.containers(of: graph), seedResolved: ResolvedPins.file(for: entry)
+        )
         let file = workspace.resolvedFile
         let needsPins = graph.targets.values.contains { !$0.external.isEmpty }
-        if needsPins, !FileManager.default.fileExists(atPath: file.path) {
+        if needsPins, reseeded || !FileManager.default.fileExists(atPath: file.path) {
             // A workspace needs a scheme to resolve; the run overwrites it per batch.
             try workspace.writeScheme(graph.testTargets, parallelizable: ParallelPolicy(config: config).isParallel)
             try Shell.run([

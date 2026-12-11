@@ -49,21 +49,35 @@ public struct GeneratedWorkspace {
         """
     }
 
-    /// Writes the workspace. If it has no `Package.resolved` yet, seeds it from
-    /// `seedResolved` so remote packages resolve to the versions the project uses.
-    public func write(containers: [String], seedResolved: URL?) throws {
+    /// Digest of the `Package.resolved` last copied in from the project, so a change to it is seen.
+    var seedDigestFile: URL {
+        url.deletingLastPathComponent().appendingPathComponent("resolved-seed.sha256")
+    }
+
+    /// Writes the workspace, and seeds its `Package.resolved` from `seedResolved` so remote
+    /// packages resolve to the versions the project uses. It seeds again whenever the project's
+    /// file changes (a version bump, say); otherwise it keeps the workspace's own file, which
+    /// resolution may have added pins to.
+    ///
+    /// - Returns: whether it (re)seeded, so the pins need resolving again.
+    @discardableResult
+    public func write(containers: [String], seedResolved: URL?) throws -> Bool {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         let data = url.appendingPathComponent("contents.xcworkspacedata")
         let text = contents(containers: containers)
         if (try? String(contentsOf: data, encoding: .utf8)) != text {
             try text.write(to: data, atomically: true, encoding: .utf8)
         }
-        if let seed = seedResolved,
-           FileManager.default.fileExists(atPath: seed.path),
-           !FileManager.default.fileExists(atPath: resolvedFile.path) {
-            try FileManager.default.createDirectory(at: resolvedFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try FileManager.default.copyItem(at: seed, to: resolvedFile)
+        guard let seed = seedResolved, let seedData = try? Data(contentsOf: seed) else { return false }
+        let digest = TargetHasher.sha(seedData)
+        if FileManager.default.fileExists(atPath: resolvedFile.path),
+           (try? String(contentsOf: seedDigestFile, encoding: .utf8)) == digest {
+            return false
         }
+        try FileManager.default.createDirectory(at: resolvedFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try seedData.write(to: resolvedFile, options: .atomic)
+        try digest.write(to: seedDigestFile, atomically: true, encoding: .utf8)
+        return true
     }
 
     public func schemeXML(for targets: [Target], parallelizable: (Target) -> Bool) -> String {

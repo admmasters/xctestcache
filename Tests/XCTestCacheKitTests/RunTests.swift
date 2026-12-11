@@ -153,6 +153,35 @@ import Testing
         #expect(xml.contains(#"ReferencedContainer = "container:../../../r/Packages/Core""#))
     }
 
+    /// A version bump in the project's Package.resolved must reach the workspace, but pins that
+    /// resolution added to the workspace's own copy stay while the project's file is unchanged.
+    @Test func packageResolvedIsSeededAgainWhenTheProjectsChanges() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xctestcache-ws-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let ws = GeneratedWorkspace(repoRoot: dir.appendingPathComponent("repo"), baseDirectory: dir.appendingPathComponent("cache"))
+        let seed = dir.appendingPathComponent("Package.resolved")
+        func resolved() throws -> String { try String(contentsOf: ws.resolvedFile, encoding: .utf8) }
+
+        #expect(try !ws.write(containers: [], seedResolved: seed))
+        #expect(!FileManager.default.fileExists(atPath: ws.resolvedFile.path))
+
+        try "v1".write(to: seed, atomically: true, encoding: .utf8)
+        #expect(try ws.write(containers: [], seedResolved: seed))
+        #expect(try resolved() == "v1")
+
+        try "v1 plus resolved".write(to: ws.resolvedFile, atomically: true, encoding: .utf8)
+        #expect(try !ws.write(containers: [], seedResolved: seed))
+        #expect(try resolved() == "v1 plus resolved")
+
+        try "v2".write(to: seed, atomically: true, encoding: .utf8)
+        #expect(try ws.write(containers: [], seedResolved: seed))
+        #expect(try resolved() == "v2")
+
+        try FileManager.default.removeItem(at: ws.resolvedFile)
+        #expect(try ws.write(containers: [], seedResolved: seed))
+        #expect(try resolved() == "v2")
+    }
+
     @Test func workspacePathIsStablePerRepo() {
         let a = GeneratedWorkspace(repoRoot: URL(fileURLWithPath: "/src/app"), baseDirectory: URL(fileURLWithPath: "/c"))
         let b = GeneratedWorkspace(repoRoot: URL(fileURLWithPath: "/src/app"), baseDirectory: URL(fileURLWithPath: "/c"))
