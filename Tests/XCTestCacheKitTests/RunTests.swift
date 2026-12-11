@@ -276,6 +276,26 @@ import Testing
         Set(a.keys.filter { a[$0] != b[$0] }.map(\.description))
     }
 
+    /// A remote whose identity was guessed (`snapshottesting`) and matches no pin
+    /// (`swift-snapshot-testing`) must still change the key when the pins change.
+    @Test func aRemoteMissingFromThePinsIsKeyedOnEveryPin() {
+        let id = TargetID(container: "Packages/Feature", name: "FeatureTests")
+        let graph = TargetGraph(targets: [Target(
+            id: id, kind: .packageTests,
+            external: [ExternalDependency(package: "snapshottesting", product: "SnapshotTesting")]
+        )])
+        let root = RepoPaths(root: FileManager.default.temporaryDirectory)
+        func hash(_ pins: [String: String]) -> String { TargetHasher(graph: graph, paths: root, pins: pins).hash(id) }
+        #expect(hash(["swift-snapshot-testing": "1.17.0@a"]) != hash(["swift-snapshot-testing": "1.18.0@b"]))
+        // A pin that does match is all that counts: other pins moving leave the key alone.
+        let matched = TargetGraph(targets: [Target(
+            id: id, kind: .packageTests,
+            external: [ExternalDependency(package: "swift-snapshot-testing", product: "SnapshotTesting")]
+        )])
+        func matchedHash(_ pins: [String: String]) -> String { TargetHasher(graph: matched, paths: root, pins: pins).hash(id) }
+        #expect(matchedHash(["swift-snapshot-testing": "1@a", "other": "1@x"]) == matchedHash(["swift-snapshot-testing": "1@a", "other": "2@y"]))
+    }
+
     @Test func keysAreStableAndFollowTheGraph() throws {
         let (root, graph) = try Self.fixtureCopy()
         let before = keys(root, graph)
