@@ -401,6 +401,32 @@ import Testing
         #expect(matchedHash(["swift-snapshot-testing": "1@a", "other": "1@x"]) == matchedHash(["swift-snapshot-testing": "1@a", "other": "2@y"]))
     }
 
+    /// A and B depend on each other and T depends on B. Hashing A first must not cache B with a
+    /// stand-in for A, or T's key misses A's files.
+    @Test func everyTargetInACycleReachesTheKeyWhateverTheOrder() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xctestcache-cycle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for name in ["A", "B", "T"] {
+            try name.write(to: dir.appendingPathComponent("\(name).swift"), atomically: true, encoding: .utf8)
+        }
+        func id(_ name: String) -> TargetID { TargetID(container: "P", name: name) }
+        let graph = TargetGraph(targets: [
+            Target(id: id("A"), kind: .library, owned: [.file("A.swift")], dependencies: [id("B")]),
+            Target(id: id("B"), kind: .library, owned: [.file("B.swift")], dependencies: [id("A")]),
+            Target(id: id("T"), kind: .unitTests, owned: [.file("T.swift")], dependencies: [id("B")]),
+        ])
+        func keyOfT() -> String {
+            let hasher = TargetHasher(graph: graph, paths: RepoPaths(root: dir), pins: [:])
+            _ = hasher.hash(id("A"))
+            return hasher.hash(id("T"))
+        }
+        let before = keyOfT()
+        #expect(before == TargetHasher(graph: graph, paths: RepoPaths(root: dir), pins: [:]).hash(id("T")))
+        try "A2".write(to: dir.appendingPathComponent("A.swift"), atomically: true, encoding: .utf8)
+        #expect(keyOfT() != before)
+    }
+
     @Test func keysAreStableAndFollowTheGraph() throws {
         let (root, graph) = try Self.fixtureCopy()
         let before = keys(root, graph)

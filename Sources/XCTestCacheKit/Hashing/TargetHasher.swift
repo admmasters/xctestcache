@@ -19,7 +19,8 @@ public final class TargetHasher {
 
     private var fileDigests: [String: String] = [:]
     private var targetHashes: [TargetID: String] = [:]
-    private var inProgress: Set<TargetID> = []
+    private var cycleHashes: [TargetID: String] = [:]
+    private lazy var cycles: [TargetID: [TargetID]] = Self.cycles(in: graph)
 
     /// Directory entries that never affect a build.
     static let skippedNames: Set<String> = [".build", ".swiftpm", "DerivedData", "xcuserdata", ".DS_Store", ".git"]
@@ -38,13 +39,23 @@ public final class TargetHasher {
     }
 
     /// The target's hash with some of its own files left out (dependencies are hashed in full).
+    ///
+    /// Targets in a dependency cycle can't hash each other, so each adds one hash of the whole
+    /// cycle instead: every member's content and whatever the cycle depends on outside it.
     public func hash(_ id: TargetID, excluding excluded: Set<String>) -> String {
         guard let target = graph.targets[id] else { return Self.sha("missing-target:\(id)") }
-        guard !inProgress.contains(id) else { return Self.sha("cycle:\(id)") }
-        inProgress.insert(id)
-        defer { inProgress.remove(id) }
+        let cycle = cycles[id] ?? []
+        var lines = ["target \(id)", "kind \(target.kind.rawValue)"] + contentLines(target, excluding: excluded)
+        for dep in target.dependencies.sorted() {
+            lines.append(cycle.contains(dep) ? "dep \(dep) in-cycle" : "dep \(dep) \(hash(dep))")
+        }
+        lines += externalLines(target)
+        if !cycle.isEmpty { lines.append("cycle \(cycleHash(cycle))") }
+        return Self.sha(lines.joined(separator: "\n"))
+    }
 
-        var lines = ["target \(id)", "kind \(target.kind.rawValue)"]
+    private func contentLines(_ target: Target, excluding excluded: Set<String> = []) -> [String] {
+        var lines: [String] = []
         for owned in target.owned.sorted(by: Self.order) {
             switch owned {
             case let .file(path):
@@ -57,16 +68,73 @@ public final class TargetHasher {
                 }
             }
         }
-        for dep in target.dependencies.sorted() {
-            lines.append("dep \(dep) \(hash(dep))")
-        }
-        for ext in target.external.sorted(by: { ($0.package, $0.product) < ($1.package, $1.product) }) {
+        return lines
+    }
+
+    private func externalLines(_ target: Target) -> [String] {
+        target.external.sorted(by: { ($0.package, $0.product) < ($1.package, $1.product) }).map { ext in
             // An identity with no pin (an unknown package, or one guessed from a product or
             // package name that isn't the pin's) could be any of them: key on every pin.
-            let pin = pins[ext.package] ?? allPins
-            lines.append("external \(ext.package):\(ext.product) \(pin)")
+            "external \(ext.package):\(ext.product) \(pins[ext.package] ?? allPins)"
         }
-        return Self.sha(lines.joined(separator: "\n"))
+    }
+
+    /// `members` is sorted, so the hash doesn't depend on which member asked first.
+    private func cycleHash(_ members: [TargetID]) -> String {
+        if let cached = cycleHashes[members[0]] { return cached }
+        var lines: [String] = []
+        var outside = Set<TargetID>()
+        for id in members {
+            guard let target = graph.targets[id] else { continue }
+            lines += ["member \(id)", "kind \(target.kind.rawValue)"] + contentLines(target) + externalLines(target)
+            outside.formUnion(target.dependencies.filter { !members.contains($0) })
+        }
+        // Nothing outside a cycle can depend back into it, so these hashes don't recurse into it.
+        lines += outside.sorted().map { "dep \($0) \(hash($0))" }
+        let result = Self.sha(lines.joined(separator: "\n"))
+        cycleHashes[members[0]] = result
+        return result
+    }
+
+    /// Each target in a dependency cycle (a strongly connected component with more than one
+    /// target, or one that depends on itself), mapped to the cycle's members, sorted.
+    static func cycles(in graph: TargetGraph) -> [TargetID: [TargetID]] {
+        // Tarjan's algorithm.
+        var index = 0
+        var indices: [TargetID: Int] = [:]
+        var lowLinks: [TargetID: Int] = [:]
+        var stack: [TargetID] = []
+        var onStack = Set<TargetID>()
+        var result: [TargetID: [TargetID]] = [:]
+
+        func connect(_ id: TargetID) {
+            indices[id] = index
+            lowLinks[id] = index
+            index += 1
+            stack.append(id)
+            onStack.insert(id)
+            for dep in graph.targets[id]?.dependencies ?? [] where graph.targets[dep] != nil {
+                if indices[dep] == nil {
+                    connect(dep)
+                    lowLinks[id] = min(lowLinks[id]!, lowLinks[dep]!)
+                } else if onStack.contains(dep) {
+                    lowLinks[id] = min(lowLinks[id]!, indices[dep]!)
+                }
+            }
+            guard lowLinks[id] == indices[id] else { return }
+            var members: [TargetID] = []
+            while let top = stack.popLast() {
+                onStack.remove(top)
+                members.append(top)
+                if top == id { break }
+            }
+            let selfLoop = graph.targets[id]?.dependencies.contains(id) == true
+            guard members.count > 1 || selfLoop else { return }
+            members.sort()
+            for member in members { result[member] = members }
+        }
+        for id in graph.targets.keys.sorted() where indices[id] == nil { connect(id) }
+        return result
     }
 
     /// The cache key for a test target in a run context.
