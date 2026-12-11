@@ -41,6 +41,35 @@ import Testing
         #expect(packages.targets(forProduct: "Missing").isEmpty)
     }
 
+    /// A build-tool plugin generates code into the targets that use it, so editing a local plugin,
+    /// or bumping a remote one, has to change their hashes.
+    @Test func aTargetDependsOnThePluginsItUses() throws {
+        let json = #"""
+        {"name": "Core", "dependencies": [
+           {"sourceControl": [{"identity": "swiftgen-plugin", "location": {"remote": [{"urlString": "https://github.com/x/swiftgen-plugin"}]}}]}],
+         "products": [],
+         "targets": [
+           {"name": "Core", "type": "regular", "dependencies": [],
+            "pluginUsages": [{"plugin": ["GenPlugin", null]}, {"plugin": ["RemoteGen", "swiftgen-plugin"]}]},
+           {"name": "CoreTests", "type": "test", "dependencies": [{"byName": ["Core", null]}],
+            "pluginUsages": [{"plugin": ["GenPlugin", null]}]},
+           {"name": "GenPlugin", "type": "plugin", "dependencies": [], "pluginUsages": null}]}
+        """#
+        let manifest = try PackageManifest.parse(Data(json.utf8))
+        #expect(manifest.targets[0].dependencies == [.byName("GenPlugin"), .product(name: "RemoteGen", package: "swiftgen-plugin")])
+
+        let root = try tempDir()
+        let packages = PackageTargets(
+            packages: [LoadedPackage(directory: root.appendingPathComponent("Core"), manifest: manifest)],
+            paths: RepoPaths(root: root)
+        )
+        let core = try #require(packages.targets.first { $0.id.name == "Core" })
+        #expect(core.dependencies == [TargetID(container: "Core", name: "GenPlugin")])
+        #expect(core.external == [ExternalDependency(package: "swiftgen-plugin", product: "RemoteGen")])
+        let tests = try #require(packages.targets.first { $0.id.name == "CoreTests" })
+        #expect(tests.dependencies.contains(TargetID(container: "Core", name: "GenPlugin")))
+    }
+
     @Test func soleTargetCanKeepItsSourcesDirectlyInSources() throws {
         let pkg = try tempDir()
         try write("", to: pkg.appendingPathComponent("Sources/Components/Button.swift"))

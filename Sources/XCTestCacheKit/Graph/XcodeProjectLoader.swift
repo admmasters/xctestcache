@@ -153,7 +153,10 @@ public struct XcodeProjectLoader {
                 }
             }
 
-            for product in native.packageProductDependencies ?? [] {
+            // Build-tool plugins are attached as target dependencies on a product, not listed in
+            // packageProductDependencies.
+            let pluginProducts = native.dependencies.compactMap(\.product)
+            for product in (native.packageProductDependencies ?? []) + pluginProducts {
                 if let remote = product.package {
                     let identity = Self.identity(fromURL: remote.repositoryURL ?? remote.name ?? product.productName)
                     target.external.insert(ExternalDependency(package: identity, product: product.productName))
