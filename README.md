@@ -316,7 +316,8 @@ uiTestGroups:
     plans: ["Packages/**/*UITests.xctestplan"]
 ```
 
-Each plan that selects tests from the target becomes a group, and the tests no plan selects form one more
+Each plan that selects tests from the target becomes a group (a plan entry must match the target's
+container as well as its name, so a package test target with the same name isn't split by it), and the tests no plan selects form one more
 group, `other`. A run then shows `AppUITests [PaymentsUITests]` and so on, and filters `xcodebuild` to the
 groups that need running.
 

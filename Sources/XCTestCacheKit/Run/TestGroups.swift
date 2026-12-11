@@ -48,7 +48,7 @@ public enum TestGroups {
         var selectionsByPlan: [(plan: String, selections: [String])] = []
         for plan in plans {
             guard let data = try? Data(contentsOf: paths.absolute(plan)),
-                  let selections = selectedTests(inPlan: data, target: target.id.name),
+                  let selections = selectedTests(inPlan: data, target: target.id, plan: plan),
                   !selections.isEmpty
             else { continue }
             selectionsByPlan.append((plan, selections))
@@ -79,14 +79,41 @@ public enum TestGroups {
     }
 
     /// `selectedTests` for `target` in a test plan, or nil if the plan doesn't select tests from it
-    /// (it doesn't include the target, or it uses `skippedTests`).
-    static func selectedTests(inPlan data: Data, target: String) -> [String]? {
+    /// (it doesn't include the target, or it uses `skippedTests`). An entry must name the target's
+    /// container as well as its name: test targets' names aren't unique.
+    static func selectedTests(inPlan data: Data, target: TargetID, plan: String) -> [String]? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         for entry in root["testTargets"] as? [[String: Any]] ?? [] {
-            guard (entry["target"] as? [String: Any])?["name"] as? String == target else { continue }
+            guard let ref = entry["target"] as? [String: Any], ref["name"] as? String == target.name,
+                  containerMatches(ref["containerPath"] as? String, container: target.container, plan: plan)
+            else { continue }
             return entry["selectedTests"] as? [String]
         }
         return nil
+    }
+
+    /// Whether a plan's `container:<path>` names `container`. Xcode writes the path from the root
+    /// it opened (`container:` alone is the root package), which may be a subfolder of the repo, so
+    /// a path from the repo root, from the plan's folder, or a trailing part of `container` all
+    /// count. A plan that names no container matches any.
+    static func containerMatches(_ containerPath: String?, container: String, plan: String) -> Bool {
+        guard let containerPath else { return true }
+        let path = containerPath.hasPrefix("container:") ? String(containerPath.dropFirst("container:".count)) : containerPath
+        if path.isEmpty {
+            return !container.hasSuffix(".xcodeproj") && !container.hasSuffix(".xcworkspace")
+        }
+        let planDir = (plan as NSString).deletingLastPathComponent
+        let candidates = [normalize(path), normalize(planDir.isEmpty ? path : planDir + "/" + path)]
+        return candidates.contains(container) || container.hasSuffix("/" + normalize(path))
+    }
+
+    /// A repo-relative path with `.` and `..` resolved.
+    static func normalize(_ path: String) -> String {
+        var parts: [Substring] = []
+        for part in path.split(separator: "/") where part != "." {
+            if part == "..", !parts.isEmpty, parts.last != ".." { parts.removeLast() } else { parts.append(part) }
+        }
+        return parts.joined(separator: "/")
     }
 
     /// What a Swift file declares, as far as claiming it for a group goes.
